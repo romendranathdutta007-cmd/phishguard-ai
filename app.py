@@ -245,7 +245,7 @@ def generate_ai_explanation(email, risk, findings, user_api_key):
           f" actionable next steps.\nFindings: {findings}\nEmail:\n{email}"
       )
       response = client.models.generate_content(
-          model="gemini-2.5-flash", contents=prompt
+          model="gemini-3.5-flash-lite", contents=prompt
       )
       return f"### 🤖 Live Gemini AI Security Assessment\n\n{response.text}"
     except Exception as e:
