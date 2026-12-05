@@ -46,14 +46,23 @@ if "email_text" not in st.session_state:
 # SIDEBAR
 # ----------------------------------
 st.sidebar.title("⚙️ AI & Project Settings")
+default_api_key = ""
+try:
+    if "GEMINI_API_KEY" in st.secrets:
+        default_api_key = st.secrets["GEMINI_API_KEY"]
+except Exception:
+    default_api_key = ""
+
 api_key = st.sidebar.text_input(
     "🔑 Gemini API Key (Optional)",
+    value=default_api_key,
     type="password",
-    help=(
-        "Enter a Google Gemini API key for live AI threat summaries. Leave"
-        " blank for built-in heuristic analysis."
-    ),
+    help="Pre-configured via Streamlit Secrets if deployed, or paste your own Google Gemini API key."
 )
+
+if default_api_key and api_key == default_api_key:
+    st.sidebar.success("✅ Live Gemini AI active via Secrets")
+
 
 st.sidebar.divider()
 st.sidebar.title("📊 Project Information")
