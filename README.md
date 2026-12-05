@@ -1,6 +1,4 @@
 # 🛡️ PhishGuard AI — Intelligent Phishing Detection & Email Security Analyzer
-
-[![Streamlit App](https://streamlit.io)](https://streamlit.app)
 ![Python](https://shields.io)
 ![Streamlit](https://shields.io)
 ![Gemini AI](https://shields.io)
@@ -12,8 +10,8 @@
 
 ## 🚀 Live Demo
 
-👉 **Launch PhishGuard AI:** [https://streamlit.app](https://streamlit.app)  
-*(Note: Update the link above if you customized your Streamlit subdomain URL.)*
+👉 **Launch PhishGuard AI:** [https://phishguard-ai-iwjjlezegmekzkwjztwjnn.streamlit.app/]
+
 
 ---
 
