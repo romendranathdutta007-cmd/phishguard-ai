@@ -4,13 +4,15 @@
 ![Gemini AI](https://shields.io)
 ![Domain](https://shields.io)
 
+
 **PhishGuard AI** is an interactive cybersecurity web application designed to detect phishing attacks, analyze email authentication headers, inspect suspicious URLs, and generate actionable threat intelligence reports using a hybrid heuristic and generative AI engine.
 
 ---
 
 ## 🚀 Live Demo
 
-👉 **Launch PhishGuard AI:** [https://phishguard-ai-iwjjlezegmekzkwjztwjnn.streamlit.app/]
+👉 **Launch PhishGuard AI:** [https://streamlit.app](https://streamlit.app)
+
 
 
 ---
