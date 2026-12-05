@@ -1,0 +1,315 @@
+from datetime import datetime
+from email import policy
+from email.parser import BytesParser
+import re
+import streamlit as st
+
+try:
+  from google import genai
+
+  GENAI_AVAILABLE = True
+except ImportError:
+  GENAI_AVAILABLE = False
+
+# ----------------------------------
+# PAGE CONFIG
+# ----------------------------------
+st.set_page_config(page_title="PhishGuard AI", page_icon="🛡️", layout="wide")
+
+# ----------------------------------
+# SAMPLE EMAILS
+# ----------------------------------
+SAFE_EMAIL = """Hello John,
+
+Your interview for the Cybersecurity Analyst role is scheduled for Monday at 10:00 AM.
+Please bring a valid ID when visiting the riverbank office complex.
+
+Kind regards,
+HR Team
+"""
+
+PHISHING_EMAIL = """URGENT SECURITY ALERT!
+
+Your bank account has been suspended due to unusual login activity.
+Verify your password immediately to restore access.
+
+Click here:
+http://192.168.1
+
+Security Department
+"""
+
+if "email_text" not in st.session_state:
+  st.session_state.email_text = ""
+
+# ----------------------------------
+# SIDEBAR
+# ----------------------------------
+st.sidebar.title("⚙️ AI & Project Settings")
+api_key = st.sidebar.text_input(
+    "🔑 Gemini API Key (Optional)",
+    type="password",
+    help=(
+        "Enter a Google Gemini API key for live AI threat summaries. Leave"
+        " blank for built-in heuristic analysis."
+    ),
+)
+
+st.sidebar.divider()
+st.sidebar.title("📊 Project Information")
+st.sidebar.info("""
+**Project Name:** PhishGuard AI  
+**Domain:** Cybersecurity  
+**Tech Stack:** Python + Streamlit + Email Parser + Gemini AI  
+
+**Features:**
+✅ `.eml` Raw Header & Spoofing Analysis  
+✅ Exact-Word Regex Heuristics  
+✅ Deep URL & IP Inspection  
+✅ Downloadable Incident Report  
+""")
+
+# ----------------------------------
+# HEADER
+# ----------------------------------
+st.title("🛡️ PhishGuard AI")
+st.subheader("Intelligent Phishing Detection & Email Security Analyzer")
+
+# ----------------------------------
+# INPUT OPTIONS (FILE UPLOAD OR TEXT)
+# ----------------------------------
+uploaded_file = st.file_uploader(
+    "📂 Upload a raw `.eml` email file (Optional — enables Header & Spoofing"
+    " checks)",
+    type=["eml"],
+)
+
+header_findings = []
+header_score = 0
+email_headers = {}
+
+if uploaded_file is not None:
+  msg = BytesParser(policy=policy.default).parsebytes(uploaded_file.read())
+  email_headers["From"] = str(msg.get("From", "Unknown"))
+  email_headers["Reply-To"] = str(msg.get("Reply-To", "None"))
+  email_headers["Subject"] = str(msg.get("Subject", "No Subject"))
+  email_headers["Authentication-Results"] = str(
+      msg.get("Authentication-Results", "Not Present")
+  )
+
+  # Extract plain text body
+  body_part = msg.get_body(preferencelist=("plain", "html"))
+  if body_part:
+    st.session_state.email_text = body_part.get_content()
+
+  # Check From vs Reply-To mismatch
+  if email_headers["Reply-To"] != "None":
+    from_domain = re.findall(r"@([\w.-]+)", email_headers["From"])
+    reply_domain = re.findall(r"@([\w.-]+)", email_headers["Reply-To"])
+    if from_domain and reply_domain and from_domain[0] != reply_domain[0]:
+      header_findings.append(
+          f"Sender Spoofing Risk: `From` domain (`{from_domain[0]}`) does not"
+          f" match `Reply-To` domain (`{reply_domain[0]}`)"
+      )
+      header_score += 4
+
+  # Check SPF / DKIM failures
+  auth_lower = email_headers["Authentication-Results"].lower()
+  if "spf=fail" in auth_lower or "spf=softfail" in auth_lower:
+    header_findings.append("SPF Authentication Failed (Unauthorized mail server)")
+    header_score += 3
+  if "dkim=fail" in auth_lower:
+    header_findings.append("DKIM Signature Verification Failed")
+    header_score += 3
+
+col1, col2, col3 = st.columns(3)
+with col1:
+  if st.button("✅ Load Safe Email", use_container_width=True):
+    st.session_state.email_text = SAFE_EMAIL
+    st.rerun()
+with col2:
+  if st.button("🚨 Load Phishing Email", use_container_width=True):
+    st.session_state.email_text = PHISHING_EMAIL
+    st.rerun()
+with col3:
+  if st.button("🗑 Clear", use_container_width=True):
+    st.session_state.email_text = ""
+    st.rerun()
+
+email_text = st.text_area(
+    "📧 Email Body Content",
+    key="email_text",
+    height=220,
+    placeholder="Paste suspicious email content here or upload an .eml file above...",
+)
+
+
+# ----------------------------------
+# URL INSPECTION ENGINE
+# ----------------------------------
+def analyze_urls(urls):
+  url_findings = []
+  url_score = 0
+  shorteners = ("bit.ly", "tinyurl.com", "t.co", "goo.gl", "ow.ly", "is.gd")
+  risky_tlds = (".xyz", ".top", ".tk", ".ml", ".ga", ".cf", ".gq", ".click")
+
+  for url in urls:
+    url_lower = url.lower()
+    if url_lower.startswith("http://"):
+      url_findings.append(f"Unencrypted HTTP link (`{url}`)")
+      url_score += 2
+    if re.search(r"https?://\d{1,3}(?:\.\d{1,3}){3}", url_lower):
+      url_findings.append(f"Raw IP address in URL (`{url}`)")
+      url_score += 4
+    if any(short in url_lower for short in shorteners):
+      url_findings.append(f"URL shortener hiding destination (`{url}`)")
+      url_score += 3
+    if any(tld in url_lower for tld in risky_tlds):
+      url_findings.append(f"High-risk top-level domain (`{url}`)")
+      url_score += 2
+    if "@" in url_lower:
+      url_findings.append(f"Obfuscated `@` redirect in URL (`{url}`)")
+      url_score += 3
+
+  return url_findings, url_score
+
+
+# ----------------------------------
+# PHISHING DETECTION ENGINE
+# ----------------------------------
+def detect_phishing(email, extra_findings, extra_score):
+  score = extra_score
+  findings = list(extra_findings)
+
+  indicators = {
+      "urgent": ("Urgency Tactic", 2),
+      "verify": ("Credential Verification Request", 2),
+      "password": ("Sensitive Information Request", 3),
+      "login": ("Credential Harvesting Attempt", 2),
+      "click here": ("Suspicious Link Prompt", 2),
+      "immediately": ("Pressure Technique", 1),
+      "bank": ("Financial Targeting", 2),
+      "account suspended": ("Fear Manipulation", 3),
+      "security alert": ("False Security Warning", 2),
+      "confirm your account": ("Account Verification Scam", 2),
+      "update your account": ("Fake Update Request", 2),
+      "limited time": ("Artificial Urgency", 1),
+  }
+
+  email_lower = email.lower()
+  for phrase, (description, points) in indicators.items():
+    if re.search(rf"\b{re.escape(phrase)}\b", email_lower):
+      findings.append(f'{description} (matched: `"{phrase}"`)')
+      score += points
+
+  urls = re.findall(r"https?://[^\s]+|www\.[^\s]+", email)
+  if urls:
+    findings.append(f"External Link(s) Present ({len(urls)} found)")
+    score += 1
+    url_findings, url_score = analyze_urls(urls)
+    findings.extend(url_findings)
+    score += url_score
+
+  if score <= 2:
+    risk = "SAFE ✅"
+    confidence = 96 if score == 0 else (85 if score == 1 else 72)
+  elif score <= 6:
+    risk = "SUSPICIOUS ⚠️"
+    confidence = 65 + (score * 4)
+  else:
+    risk = "HIGH RISK 🚨"
+    confidence = min(82 + (score * 2), 99)
+
+  return risk, score, findings, urls, confidence
+
+
+# ----------------------------------
+# AI EXPLANATION ENGINE
+# ----------------------------------
+def generate_ai_explanation(email, risk, findings, user_api_key):
+  if user_api_key and GENAI_AVAILABLE:
+    try:
+      client = genai.Client(api_key=user_api_key)
+      prompt = (
+          "You are a cybersecurity analyst. Summarize why this email was"
+          f" classified as {risk}, explain the red flags, and give 3"
+          f" actionable next steps.\nFindings: {findings}\nEmail:\n{email}"
+      )
+      response = client.models.generate_content(
+          model="gemini-2.5-flash", contents=prompt
+      )
+      return f"### 🤖 Live Gemini AI Security Assessment\n\n{response.text}"
+    except Exception as e:
+      st.warning(f"Live AI API call failed ({e}). Using heuristic report.")
+
+  if not findings:
+    return (
+        "### 🤖 AI Security Assessment\n\n**Risk Level:** LOW — No phishing"
+        " tactics, header anomalies, or malicious links detected."
+    )
+
+  bullets = "\n".join([f"- {item}" for item in findings])
+  return f"""### 🤖 AI Security Assessment
+**Risk Classification:** {risk}
+
+**Flagged Attack Indicators:**
+{bullets}
+
+**Recommended Actions:**
+1. Do not click links or download attachments.
+2. Verify the sender through an official website or phone number.
+3. Report the email to your security team and enable MFA.
+"""
+
+
+# ----------------------------------
+# ANALYZE & REPORT
+# ----------------------------------
+if st.button("🔎 Analyze Email", type="primary"):
+  if email_text.strip() == "":
+    st.warning("Please enter email content or upload an `.eml` file.")
+  else:
+    risk, score, findings, urls, confidence = detect_phishing(
+        email_text, header_findings, header_score
+    )
+
+    st.divider()
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Threat Score", score)
+    c2.metric("Indicators Flagged", len(findings))
+    c3.metric("Engine Confidence", f"{confidence}%")
+
+    st.divider()
+    if "SAFE" in risk:
+      st.success(f"**Classification:** {risk}")
+    elif "SUSPICIOUS" in risk:
+      st.warning(f"**Classification:** {risk}")
+    else:
+      st.error(f"**Classification:** {risk}")
+
+    if email_headers:
+      with st.expander("📨 Parsed Email Headers (.eml)", expanded=True):
+        st.json(email_headers)
+
+    col_left, col_right = st.columns([1.2, 1])
+    with col_left:
+      st.subheader("🚨 Detected Indicators")
+      if findings:
+        for item in findings:
+          st.markdown(f"• {item}")
+      else:
+        st.success("No phishing indicators detected.")
+
+    with col_right:
+      st.subheader("🔗 Extracted URLs")
+      if urls:
+        for url in urls:
+          st.code(url, language="text")
+      else:
+        st.info("No URLs found.")
+
+    st.divider()
+    ai_summary = generate_ai_explanation(email_text, risk, findings, api_key)
+    st.markdown(ai_summary)
+
+    # Downloadable Report
