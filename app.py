@@ -77,7 +77,7 @@ st.sidebar.title("📊 Project Information")
 st.sidebar.info("""
 **Project Name:** CyberShield AI
 
-**Domain:** Cybersecurity
+**Domain:** Cybersecurity & Smart Meter Security
 
 **Tech Stack:**
 Python + Streamlit + Email Parser + Gemini AI
@@ -88,17 +88,25 @@ Python + Streamlit + Email Parser + Gemini AI
 
 🔐 Brute Force Attack Detection
 
+⚡ Smart Meter Tamper Detection
+
+📊 Consumption Anomaly Detection
+
+📄 AI Incident Report Generator
+
 **Features:**
 
-✅ `.eml` Header & Spoofing Analysis
+✅ Email Spoofing Detection
 
 ✅ SPF / DKIM Validation
 
-✅ URL & IP Risk Inspection
+✅ URL & IP Risk Analysis
 
-✅ Brute Force Log Analysis
+✅ Login Log Analysis
 
-✅ Log File Upload Support
+✅ Smart Meter Event Analysis
+
+✅ Energy Theft Indicators
 
 ✅ AI-Powered Security Assessment
 
