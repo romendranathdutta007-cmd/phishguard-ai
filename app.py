@@ -564,3 +564,275 @@ if st.button("🔍 Analyze Login Logs", type="secondary"):
             st.info(
                 "No IP address exceeded the failed-login threshold."
             )
+# ======================================================
+# SMART METER TAMPER DETECTION
+# ======================================================
+
+st.divider()
+
+st.header("⚡ Smart Meter Tamper Detection")
+
+TAMPER_SAMPLE = """
+MeterID: SM1001
+Event: Cover Open
+
+MeterID: SM1001
+Event: Magnetic Influence
+
+MeterID: SM1001
+Event: Reverse Current
+"""
+
+if "meter_logs" not in st.session_state:
+    st.session_state.meter_logs = ""
+
+col1, col2 = st.columns(2)
+
+with col1:
+    if st.button("⚡ Load Sample Meter Events"):
+        st.session_state.meter_logs = TAMPER_SAMPLE
+
+with col2:
+    if st.button("🗑 Clear Meter Events"):
+        st.session_state.meter_logs = ""
+
+meter_logs = st.text_area(
+    "Paste Smart Meter Events",
+    key="meter_logs",
+    height=200
+)
+
+def detect_meter_tamper(log_text):
+
+    findings = []
+    score = 0
+
+    tamper_events = {
+        "cover open": 3,
+        "magnetic influence": 5,
+        "reverse current": 4,
+        "terminal open": 3,
+        "neutral disturbance": 3,
+        "current imbalance": 2
+    }
+
+    text = log_text.lower()
+
+    for event, points in tamper_events.items():
+
+        if event in text:
+            findings.append(event.title())
+            score += points
+
+    if score >= 8:
+        risk = "HIGH 🚨"
+    elif score >= 4:
+        risk = "MEDIUM ⚠️"
+    else:
+        risk = "LOW ✅"
+
+    return risk, score, findings
+
+
+if st.button("🔎 Analyze Meter Events"):
+
+    risk, score, findings = detect_meter_tamper(
+        meter_logs
+    )
+
+    st.metric("Tamper Score", score)
+
+    if "HIGH" in risk:
+        st.error(risk)
+    elif "MEDIUM" in risk:
+        st.warning(risk)
+    else:
+        st.success(risk)
+
+    for item in findings:
+        st.write("•", item)
+      # ======================================================
+# CONSUMPTION ANOMALY DETECTION
+# ======================================================
+
+st.divider()
+
+st.header("📊 Consumption Anomaly Detection")
+
+CONSUMPTION_SAMPLE = """
+Jan,320
+Feb,315
+Mar,318
+Apr,12
+"""
+
+if "consumption_data" not in st.session_state:
+    st.session_state.consumption_data = ""
+
+c1, c2 = st.columns(2)
+
+with c1:
+    if st.button("📊 Load Sample Consumption"):
+        st.session_state.consumption_data = (
+            CONSUMPTION_SAMPLE
+        )
+
+with c2:
+    if st.button("🗑 Clear Consumption"):
+        st.session_state.consumption_data = ""
+
+consumption_data = st.text_area(
+    "Monthly Consumption Data",
+    key="consumption_data",
+    height=200
+)
+
+def detect_consumption_anomaly(data):
+
+    values = []
+
+    for line in data.splitlines():
+
+        if "," in line:
+
+            try:
+
+                month, units = line.split(",")
+
+                values.append(int(units))
+
+            except:
+                pass
+
+    if len(values) < 2:
+        return None
+
+    average = sum(values[:-1]) / len(values[:-1])
+
+    current = values[-1]
+
+    drop_percent = (
+        (average - current)
+        / average
+    ) * 100
+
+    if drop_percent >= 70:
+
+        return {
+            "risk": "HIGH 🚨",
+            "drop": round(drop_percent, 2),
+        }
+
+    return {
+        "risk": "NORMAL ✅",
+        "drop": round(drop_percent, 2),
+    }
+
+
+if st.button("📈 Detect Consumption Anomaly"):
+
+    result = detect_consumption_anomaly(
+        consumption_data
+    )
+
+    if result:
+
+        st.metric(
+            "Usage Drop %",
+            result["drop"]
+        )
+
+        if "HIGH" in result["risk"]:
+
+            st.error(
+                "Possible Energy Theft / Meter Bypass"
+            )
+
+        else:
+
+            st.success(
+                "Consumption Pattern Normal"
+            )
+          # ======================================================
+# AI INCIDENT REPORT GENERATOR
+# ======================================================
+
+st.divider()
+
+st.header("📄 AI Incident Report Generator")
+
+incident_type = st.selectbox(
+    "Incident Type",
+    [
+        "Phishing Attack",
+        "Brute Force Attack",
+        "Smart Meter Tampering",
+        "Consumption Anomaly"
+    ]
+)
+
+severity = st.selectbox(
+    "Severity",
+    [
+        "Low",
+        "Medium",
+        "High",
+        "Critical"
+    ]
+)
+
+incident_details = st.text_area(
+    "Incident Details"
+)
+
+if st.button("📄 Generate Incident Report"):
+
+    incident_id = (
+        "INC-"
+        + datetime.now().strftime(
+            "%Y%m%d%H%M%S"
+        )
+    )
+
+    report = f"""
+CyberShield AI Incident Report
+
+Incident ID:
+{incident_id}
+
+Date:
+{datetime.now()}
+
+Incident Type:
+{incident_type}
+
+Severity:
+{severity}
+
+Details:
+{incident_details}
+
+Recommended Actions:
+
+• Investigate immediately
+
+• Preserve evidence
+
+• Notify SOC Team
+
+• Block suspicious source
+
+• Perform root cause analysis
+"""
+
+    st.text_area(
+        "Generated Report",
+        value=report,
+        height=300
+    )
+
+    st.download_button(
+        "⬇ Download Report",
+        report,
+        file_name=f"{incident_id}.txt"
+    )
