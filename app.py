@@ -88,9 +88,13 @@ Python + Streamlit + Email Parser + Gemini AI
 
 🔐 Brute Force Attack Detection
 
-⚡ Smart Meter Tamper Detection
+⚡ RDSS Smart Meter Tamper Detection
 
-📊 Consumption Anomaly Detection
+📊 RDSS Consumption Anomaly Detection
+
+⚡ RDSS Feeder Loss Analysis
+
+🔌 RDSS Distribution Transformer Monitoring
 
 📄 AI Incident Report Generator
 
