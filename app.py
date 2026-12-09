@@ -3,7 +3,7 @@ from email import policy
 from email.parser import BytesParser
 import re
 import streamlit as st
-
+from collections import Counter
 try:
   from google import genai
 
@@ -322,3 +322,129 @@ if st.button("🔎 Analyze Email", type="primary"):
     st.markdown(ai_summary)
 
     # Downloadable Report
+# ======================================================
+# BRUTE FORCE ATTACK DETECTION
+# ======================================================
+
+st.divider()
+
+st.header("🔐 Brute Force Attack Detection")
+
+SAMPLE_LOGS = """
+192.168.1.10 Failed
+192.168.1.10 Failed
+192.168.1.10 Failed
+192.168.1.10 Failed
+
+10.0.0.8 Failed
+10.0.0.8 Failed
+"""
+
+if "logs_text" not in st.session_state:
+    st.session_state.logs_text = ""
+
+col1, col2 = st.columns(2)
+
+with col1:
+    if st.button("📄 Load Sample Logs"):
+        st.session_state.logs_text = SAMPLE_LOGS
+
+with col2:
+    if st.button("🗑 Clear Logs"):
+        st.session_state.logs_text = ""
+
+logs_text = st.text_area(
+    "Paste Login Logs",
+    key="logs_text",
+    height=250
+)
+
+def detect_bruteforce(log_text):
+
+    failed_attempts = []
+
+    for line in log_text.splitlines():
+
+        line = line.strip()
+
+        if not line:
+            continue
+
+        parts = line.split()
+
+        if len(parts) >= 2:
+
+            ip = parts[0]
+            status = parts[-1]
+
+            if status.lower() == "failed":
+                failed_attempts.append(ip)
+
+    counts = Counter(failed_attempts)
+
+    suspicious_ips = {}
+
+    for ip, count in counts.items():
+
+        if count >= 3:
+            suspicious_ips[ip] = count
+
+    return suspicious_ips
+
+
+def bruteforce_ai_report(ip, count):
+
+    return f"""
+### 🤖 AI Attack Analysis
+
+**Risk Level:** HIGH
+
+**Suspicious IP:** {ip}
+
+**Failed Login Attempts:** {count}
+
+The repeated failed login attempts indicate a possible brute-force attack.
+
+### Security Recommendations
+
+✅ Block the IP address
+
+✅ Enable Multi-Factor Authentication (MFA)
+
+✅ Configure Account Lockout Policies
+
+✅ Enforce Strong Passwords
+
+✅ Monitor Authentication Logs
+"""
+
+
+if st.button("🔎 Analyze Login Logs"):
+
+    suspicious_ips = detect_bruteforce(logs_text)
+
+    if suspicious_ips:
+
+        st.error("🚨 Possible Brute Force Attack Detected")
+
+        for ip, count in suspicious_ips.items():
+
+            st.metric(
+                "Failed Attempts",
+                count
+            )
+
+            st.code(ip)
+
+            st.markdown(
+                bruteforce_ai_report(
+                    ip,
+                    count
+                )
+            )
+
+    else:
+
+        st.success(
+            "✅ No Brute Force Attack Detected"
+        )
