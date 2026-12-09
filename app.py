@@ -565,62 +565,81 @@ if st.button("🔍 Analyze Login Logs", type="secondary"):
                 "No IP address exceeded the failed-login threshold."
             )
 # ======================================================
-# SMART METER TAMPER DETECTION
+# RDSS SMART METER TAMPER DETECTION
 # ======================================================
 
 st.divider()
 
-st.header("⚡ Smart Meter Tamper Detection")
+st.header("⚡ RDSS Smart Meter Tamper Detection")
 
 TAMPER_SAMPLE = """
-MeterID: SM1001
-Event: Cover Open
+MeterID,Event
 
-MeterID: SM1001
-Event: Magnetic Influence
-
-MeterID: SM1001
-Event: Reverse Current
+SM1001,Cover Open
+SM1001,Magnetic Influence
+SM1001,Reverse Current
 """
 
-if "meter_logs" not in st.session_state:
-    st.session_state.meter_logs = ""
+if "rdss_tamper" not in st.session_state:
+    st.session_state.rdss_tamper = ""
 
-col1, col2 = st.columns(2)
+c1, c2 = st.columns(2)
 
-with col1:
-    if st.button("⚡ Load Sample Meter Events"):
-        st.session_state.meter_logs = TAMPER_SAMPLE
+with c1:
+    if st.button("⚡ Load Tamper Sample"):
+        st.session_state.rdss_tamper = TAMPER_SAMPLE
+        st.rerun()
 
-with col2:
-    if st.button("🗑 Clear Meter Events"):
-        st.session_state.meter_logs = ""
+with c2:
+    if st.button("🗑 Clear Tamper Events"):
+        st.session_state.rdss_tamper = ""
+        st.rerun()
 
-meter_logs = st.text_area(
-    "Paste Smart Meter Events",
-    key="meter_logs",
-    height=200
+uploaded_tamper = st.file_uploader(
+    "📂 Upload Meter Tamper Events",
+    type=["txt", "csv", "log"],
+    key="tamper_upload"
 )
 
-def detect_meter_tamper(log_text):
+if uploaded_tamper:
 
-    findings = []
+    tamper_text = uploaded_tamper.read().decode(
+        "utf-8"
+    )
+
+    st.success(
+        f"✅ Uploaded: {uploaded_tamper.name}"
+    )
+
+else:
+
+    tamper_text = st.text_area(
+        "Or Paste Tamper Events",
+        key="rdss_tamper",
+        height=180
+    )
+
+
+def analyze_tamper(data):
+
     score = 0
+    findings = []
 
-    tamper_events = {
+    rules = {
         "cover open": 3,
         "magnetic influence": 5,
         "reverse current": 4,
         "terminal open": 3,
-        "neutral disturbance": 3,
-        "current imbalance": 2
+        "current imbalance": 2,
+        "neutral disturbance": 3
     }
 
-    text = log_text.lower()
+    text = data.lower()
 
-    for event, points in tamper_events.items():
+    for event, points in rules.items():
 
         if event in text:
+
             findings.append(event.title())
             score += points
 
@@ -634,60 +653,92 @@ def detect_meter_tamper(log_text):
     return risk, score, findings
 
 
-if st.button("🔎 Analyze Meter Events"):
+if st.button(
+    "🔍 Analyze Tamper Events"
+):
 
-    risk, score, findings = detect_meter_tamper(
-        meter_logs
+    risk, score, findings = analyze_tamper(
+        tamper_text
     )
 
-    st.metric("Tamper Score", score)
+    st.metric(
+        "Tamper Score",
+        score
+    )
 
     if "HIGH" in risk:
         st.error(risk)
+
     elif "MEDIUM" in risk:
         st.warning(risk)
+
     else:
         st.success(risk)
 
     for item in findings:
         st.write("•", item)
-      # ======================================================
-# CONSUMPTION ANOMALY DETECTION
+
+
+# ======================================================
+# RDSS CONSUMPTION ANOMALY DETECTION
 # ======================================================
 
 st.divider()
 
-st.header("📊 Consumption Anomaly Detection")
+st.header("📊 RDSS Consumption Anomaly Detection")
 
 CONSUMPTION_SAMPLE = """
 Jan,320
 Feb,315
-Mar,318
-Apr,12
+Mar,322
+Apr,19
 """
 
-if "consumption_data" not in st.session_state:
-    st.session_state.consumption_data = ""
+if "rdss_consumption" not in st.session_state:
+    st.session_state.rdss_consumption = ""
 
 c1, c2 = st.columns(2)
 
 with c1:
-    if st.button("📊 Load Sample Consumption"):
-        st.session_state.consumption_data = (
+    if st.button("📊 Load Consumption Sample"):
+        st.session_state.rdss_consumption = (
             CONSUMPTION_SAMPLE
         )
+        st.rerun()
 
 with c2:
     if st.button("🗑 Clear Consumption"):
-        st.session_state.consumption_data = ""
+        st.session_state.rdss_consumption = ""
+        st.rerun()
 
-consumption_data = st.text_area(
-    "Monthly Consumption Data",
-    key="consumption_data",
-    height=200
+uploaded_consumption = st.file_uploader(
+    "📂 Upload Consumption File",
+    type=["txt", "csv"],
+    key="consumption_upload"
 )
 
-def detect_consumption_anomaly(data):
+if uploaded_consumption:
+
+    consumption_text = (
+        uploaded_consumption
+        .read()
+        .decode("utf-8")
+    )
+
+    st.success(
+        f"✅ Uploaded: {uploaded_consumption.name}"
+    )
+
+else:
+
+    consumption_text = st.text_area(
+        "Or Paste Consumption Data",
+        key="rdss_consumption",
+        height=180
+    )
+
+
+def analyze_consumption(data):
 
     values = []
 
@@ -699,7 +750,9 @@ def detect_consumption_anomaly(data):
 
                 month, units = line.split(",")
 
-                values.append(int(units))
+                values.append(
+                    float(units)
+                )
 
             except:
                 pass
@@ -707,45 +760,52 @@ def detect_consumption_anomaly(data):
     if len(values) < 2:
         return None
 
-    average = sum(values[:-1]) / len(values[:-1])
+    average = (
+        sum(values[:-1])
+        / len(values[:-1])
+    )
 
-    current = values[-1]
+    latest = values[-1]
 
-    drop_percent = (
-        (average - current)
-        / average
-    ) * 100
+    drop = (
+        ((average - latest) / average)
+        * 100
+    )
 
-    if drop_percent >= 70:
+    if drop >= 70:
 
-        return {
-            "risk": "HIGH 🚨",
-            "drop": round(drop_percent, 2),
-        }
+        return (
+            "HIGH 🚨",
+            round(drop, 2)
+        )
 
-    return {
-        "risk": "NORMAL ✅",
-        "drop": round(drop_percent, 2),
-    }
+    return (
+        "NORMAL ✅",
+        round(drop, 2)
+    )
 
 
-if st.button("📈 Detect Consumption Anomaly"):
+if st.button(
+    "📈 Analyze Consumption"
+):
 
-    result = detect_consumption_anomaly(
-        consumption_data
+    result = analyze_consumption(
+        consumption_text
     )
 
     if result:
 
+        risk, drop = result
+
         st.metric(
             "Usage Drop %",
-            result["drop"]
+            f"{drop}%"
         )
 
-        if "HIGH" in result["risk"]:
+        if "HIGH" in risk:
 
             st.error(
-                "Possible Energy Theft / Meter Bypass"
+                "⚠ Possible Energy Theft / Bypass"
             )
 
         else:
@@ -753,7 +813,9 @@ if st.button("📈 Detect Consumption Anomaly"):
             st.success(
                 "Consumption Pattern Normal"
             )
-          # ======================================================
+
+
+# ======================================================
 # AI INCIDENT REPORT GENERATOR
 # ======================================================
 
@@ -781,11 +843,31 @@ severity = st.selectbox(
     ]
 )
 
-incident_details = st.text_area(
-    "Incident Details"
+uploaded_notes = st.file_uploader(
+    "📂 Upload Incident Notes",
+    type=["txt"],
+    key="incident_notes"
 )
 
-if st.button("📄 Generate Incident Report"):
+if uploaded_notes:
+
+    incident_details = (
+        uploaded_notes
+        .read()
+        .decode("utf-8")
+    )
+
+else:
+
+    incident_details = st.text_area(
+        "Incident Details",
+        height=180
+    )
+
+
+if st.button(
+    "📄 Generate Incident Report"
+):
 
     incident_id = (
         "INC-"
@@ -812,17 +894,17 @@ Severity:
 Details:
 {incident_details}
 
-Recommended Actions:
+Recommended Actions
 
-• Investigate immediately
+• Investigate Immediately
 
-• Preserve evidence
+• Preserve Logs
 
-• Notify SOC Team
+• Notify Operations Team
 
-• Block suspicious source
+• Verify Affected Assets
 
-• Perform root cause analysis
+• Perform Root Cause Analysis
 """
 
     st.text_area(
@@ -836,3 +918,157 @@ Recommended Actions:
         report,
         file_name=f"{incident_id}.txt"
     )
+  # ======================================================
+# RDSS FEEDER LOSS ANALYSIS
+# ======================================================
+
+st.divider()
+
+st.header("⚡ RDSS Feeder Loss Analysis")
+
+FEEDER_SAMPLE = """
+FDR-01,10000,8500
+FDR-02,9000,8900
+"""
+
+if "feeder_text" not in st.session_state:
+    st.session_state.feeder_text = ""
+
+c1, c2 = st.columns(2)
+
+with c1:
+    if st.button("⚡ Load Feeder Sample"):
+        st.session_state.feeder_text = FEEDER_SAMPLE
+        st.rerun()
+
+with c2:
+    if st.button("🗑 Clear Feeder Data"):
+        st.session_state.feeder_text = ""
+        st.rerun()
+
+uploaded_feeder = st.file_uploader(
+    "📂 Upload Feeder Data",
+    type=["txt", "csv"],
+    key="feeder_upload"
+)
+
+if uploaded_feeder:
+    feeder_text = uploaded_feeder.read().decode("utf-8")
+else:
+    feeder_text = st.text_area(
+        "Or Paste Feeder Data",
+        key="feeder_text",
+        height=200
+    )
+
+if st.button("📊 Analyze Feeder Loss"):
+
+    for line in feeder_text.splitlines():
+
+        if "," in line:
+
+            try:
+
+                feeder, energy_in, billed = line.split(",")
+
+                energy_in = float(energy_in)
+                billed = float(billed)
+
+                loss = (
+                    (energy_in - billed)
+                    / energy_in
+                ) * 100
+
+                st.metric(
+                    feeder,
+                    f"{loss:.2f}% Loss"
+                )
+
+                if loss > 10:
+                    st.warning(
+                        f"{feeder}: High Loss Detected"
+                    )
+
+            except:
+                pass
+# ======================================================
+# RDSS TRANSFORMER HEALTH MONITORING
+# ======================================================
+
+st.divider()
+
+st.header("🔌 RDSS Distribution Transformer Monitoring")
+
+DT_SAMPLE = """
+DT-01,250
+DT-02,75
+DT-03,130
+"""
+
+if "dt_text" not in st.session_state:
+    st.session_state.dt_text = ""
+
+c1, c2 = st.columns(2)
+
+with c1:
+    if st.button("🔌 Load DT Sample"):
+        st.session_state.dt_text = DT_SAMPLE
+        st.rerun()
+
+with c2:
+    if st.button("🗑 Clear DT Data"):
+        st.session_state.dt_text = ""
+        st.rerun()
+
+uploaded_dt = st.file_uploader(
+    "📂 Upload Transformer Data",
+    type=["txt", "csv"],
+    key="dt_upload"
+)
+
+if uploaded_dt:
+    dt_text = uploaded_dt.read().decode("utf-8")
+else:
+    dt_text = st.text_area(
+        "Or Paste Transformer Data",
+        key="dt_text",
+        height=200
+    )
+
+if st.button("🔍 Analyze Transformer Health"):
+
+    for line in dt_text.splitlines():
+
+        if "," in line:
+
+            try:
+
+                dt_id, loading = line.split(",")
+
+                loading = float(loading)
+
+                st.metric(
+                    dt_id,
+                    f"{loading}%"
+                )
+
+                if loading > 200:
+
+                    st.error(
+                        f"{dt_id}: Critical Overload"
+                    )
+
+                elif loading > 100:
+
+                    st.warning(
+                        f"{dt_id}: Overloaded"
+                    )
+
+                else:
+
+                    st.success(
+                        f"{dt_id}: Normal"
+                    )
+
+            except:
+                pass
