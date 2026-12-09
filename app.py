@@ -14,7 +14,11 @@ except ImportError:
 # ----------------------------------
 # PAGE CONFIG
 # ----------------------------------
-st.set_page_config(page_title="PhishGuard AI", page_icon="🛡️", layout="wide")
+st.set_page_config(
+    page_title="CyberShield AI",
+    page_icon="🛡️",
+    layout="wide"
+)
 
 # ----------------------------------
 # SAMPLE EMAILS
@@ -45,8 +49,11 @@ if "email_text" not in st.session_state:
 # ----------------------------------
 # SIDEBAR
 # ----------------------------------
+
 st.sidebar.title("⚙️ AI & Project Settings")
+
 default_api_key = ""
+
 try:
     if "GEMINI_API_KEY" in st.secrets:
         default_api_key = st.secrets["GEMINI_API_KEY"]
@@ -63,27 +70,47 @@ api_key = st.sidebar.text_input(
 if default_api_key and api_key == default_api_key:
     st.sidebar.success("✅ Live Gemini AI active via Secrets")
 
-
 st.sidebar.divider()
+
 st.sidebar.title("📊 Project Information")
+
 st.sidebar.info("""
-**Project Name:** PhishGuard AI  
-**Domain:** Cybersecurity  
-**Tech Stack:** Python + Streamlit + Email Parser + Gemini AI  
+**Project Name:** CyberShield AI
+
+**Domain:** Cybersecurity
+
+**Tech Stack:**
+Python + Streamlit + Email Parser + Gemini AI
+
+**Modules:**
+
+📧 Phishing Email Detection
+
+🔐 Brute Force Attack Detection
 
 **Features:**
-✅ `.eml` Raw Header & Spoofing Analysis  
-✅ Exact-Word Regex Heuristics  
-✅ Deep URL & IP Inspection  
-✅ Downloadable Incident Report  
+
+✅ `.eml` Header & Spoofing Analysis
+
+✅ SPF / DKIM Validation
+
+✅ URL & IP Risk Inspection
+
+✅ Brute Force Log Analysis
+
+✅ Log File Upload Support
+
+✅ AI-Powered Security Assessment
+
+✅ Downloadable Incident Reports
 """)
 
 # ----------------------------------
 # HEADER
 # ----------------------------------
-st.title("🛡️ PhishGuard AI")
-st.subheader("Intelligent Phishing Detection & Email Security Analyzer")
 
+st.title("🛡️ CyberShield AI")
+st.subheader("AI-Powered Cybersecurity Defense Suite")
 # ----------------------------------
 # INPUT OPTIONS (FILE UPLOAD OR TEXT)
 # ----------------------------------
