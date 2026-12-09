@@ -323,12 +323,13 @@ if st.button("🔎 Analyze Email", type="primary"):
 
     # Downloadable Report
 # ======================================================
-# BRUTE FORCE ATTACK DETECTION
+# ======================================================
+# BRUTE FORCE ATTACK DETECTION & LOG ANALYSIS
 # ======================================================
 
 st.divider()
 
-st.header("🔐 Brute Force Attack Detection")
+st.header("🔐 Brute Force Attack Detection & Log Analysis")
 
 SAMPLE_LOGS = """
 192.168.1.10 Failed
@@ -338,26 +339,71 @@ SAMPLE_LOGS = """
 
 10.0.0.8 Failed
 10.0.0.8 Failed
+
+172.16.1.15 Success
 """
 
+# Session state
 if "logs_text" not in st.session_state:
     st.session_state.logs_text = ""
 
+# Buttons
 col1, col2 = st.columns(2)
 
 with col1:
     if st.button("📄 Load Sample Logs"):
         st.session_state.logs_text = SAMPLE_LOGS
+        st.rerun()
 
 with col2:
     if st.button("🗑 Clear Logs"):
         st.session_state.logs_text = ""
+        st.rerun()
 
-logs_text = st.text_area(
-    "Paste Login Logs",
-    key="logs_text",
-    height=250
+# Upload file option
+uploaded_log = st.file_uploader(
+    "📂 Upload Login Log File",
+    type=["txt", "log", "csv"]
 )
+
+if uploaded_log is not None:
+
+    try:
+        logs_text = uploaded_log.read().decode("utf-8")
+
+        st.success(
+            f"✅ Uploaded: {uploaded_log.name}"
+        )
+
+        st.text_area(
+            "Uploaded Log Content",
+            value=logs_text,
+            height=250
+        )
+
+    except Exception:
+        st.error(
+            "Unable to read uploaded file."
+        )
+        logs_text = ""
+
+else:
+
+    logs_text = st.text_area(
+        "Or Paste Login Logs",
+        key="logs_text",
+        height=250,
+        placeholder="""
+192.168.1.10 Failed
+192.168.1.10 Failed
+192.168.1.10 Failed
+192.168.1.10 Success
+"""
+    )
+
+# ------------------------------------------------------
+# Detection Engine
+# ------------------------------------------------------
 
 def detect_bruteforce(log_text):
 
@@ -392,6 +438,10 @@ def detect_bruteforce(log_text):
     return suspicious_ips
 
 
+# ------------------------------------------------------
+# AI Report
+# ------------------------------------------------------
+
 def bruteforce_ai_report(ip, count):
 
     return f"""
@@ -399,52 +449,83 @@ def bruteforce_ai_report(ip, count):
 
 **Risk Level:** HIGH
 
-**Suspicious IP:** {ip}
+**Suspicious IP:** `{ip}`
 
-**Failed Login Attempts:** {count}
+**Failed Login Attempts:** `{count}`
 
-The repeated failed login attempts indicate a possible brute-force attack.
+The repeated failed login attempts indicate a possible brute-force password attack.
 
 ### Security Recommendations
 
-✅ Block the IP address
+✅ Block suspicious IP addresses
 
 ✅ Enable Multi-Factor Authentication (MFA)
 
 ✅ Configure Account Lockout Policies
 
-✅ Enforce Strong Passwords
+✅ Enforce Strong Password Requirements
 
-✅ Monitor Authentication Logs
+✅ Review Authentication Logs
+
+✅ Monitor Failed Login Trends
 """
 
 
-if st.button("🔎 Analyze Login Logs"):
+# ------------------------------------------------------
+# Analysis Button
+# ------------------------------------------------------
 
-    suspicious_ips = detect_bruteforce(logs_text)
+if st.button("🔍 Analyze Login Logs", type="secondary"):
 
-    if suspicious_ips:
+    if not logs_text.strip():
 
-        st.error("🚨 Possible Brute Force Attack Detected")
-
-        for ip, count in suspicious_ips.items():
-
-            st.metric(
-                "Failed Attempts",
-                count
-            )
-
-            st.code(ip)
-
-            st.markdown(
-                bruteforce_ai_report(
-                    ip,
-                    count
-                )
-            )
+        st.warning(
+            "Please upload a log file or paste login logs."
+        )
 
     else:
 
-        st.success(
-            "✅ No Brute Force Attack Detected"
-        )
+        suspicious_ips = detect_bruteforce(logs_text)
+
+        if suspicious_ips:
+
+            st.error(
+                "🚨 Possible Brute Force Attack Detected"
+            )
+
+            st.subheader(
+                "Suspicious IP Addresses"
+            )
+
+            for ip, count in suspicious_ips.items():
+
+                col1, col2 = st.columns(2)
+
+                with col1:
+                    st.metric(
+                        "IP Address",
+                        ip
+                    )
+
+                with col2:
+                    st.metric(
+                        "Failed Attempts",
+                        count
+                    )
+
+                st.markdown(
+                    bruteforce_ai_report(
+                        ip,
+                        count
+                    )
+                )
+
+        else:
+
+            st.success(
+                "✅ No Brute Force Activity Detected"
+            )
+
+            st.info(
+                "No IP address exceeded the failed-login threshold."
+            )
