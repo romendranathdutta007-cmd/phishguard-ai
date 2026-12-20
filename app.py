@@ -1,1078 +1,412 @@
+import csv
+import io
+import ipaddress
+import re
+from collections import Counter
 from datetime import datetime
 from email import policy
 from email.parser import BytesParser
-import re
+from urllib.parse import urlparse
+
+import pandas as pd
 import streamlit as st
-from collections import Counter
-try:
-  from google import genai
 
-  GENAI_AVAILABLE = True
+try:
+    from google import genai
+    GEMINI_AVAILABLE = True
 except ImportError:
-  GENAI_AVAILABLE = False
+    GEMINI_AVAILABLE = False
 
-# ----------------------------------
-# PAGE CONFIG
-# ----------------------------------
-st.set_page_config(
-    page_title="CyberShield AI",
-    page_icon="🛡️",
-    layout="wide"
-)
+st.set_page_config(page_title="CyberShield AI | RDSS & DPDPA", page_icon="🛡️", layout="wide")
 
-# ----------------------------------
-# SAMPLE EMAILS
-# ----------------------------------
-SAFE_EMAIL = """Hello John,
-
-Your interview for the Cybersecurity Analyst role is scheduled for Monday at 10:00 AM.
-Please bring a valid ID when visiting the riverbank office complex.
-
-Kind regards,
-HR Team
-"""
-
-PHISHING_EMAIL = """URGENT SECURITY ALERT!
-
-Your bank account has been suspended due to unusual login activity.
-Verify your password immediately to restore access.
-
-Click here:
-http://192.168.1
-
-Security Department
-"""
-
-if "email_text" not in st.session_state:
-  st.session_state.email_text = ""
-
-# ----------------------------------
-# SIDEBAR
-# ----------------------------------
-
-st.sidebar.title("⚙️ AI & Project Settings")
-
-default_api_key = ""
-
-try:
-    if "GEMINI_API_KEY" in st.secrets:
-        default_api_key = st.secrets["GEMINI_API_KEY"]
-except Exception:
-    default_api_key = ""
-
-api_key = st.sidebar.text_input(
-    "🔑 Gemini API Key (Optional)",
-    value=default_api_key,
-    type="password",
-    help="Pre-configured via Streamlit Secrets if deployed, or paste your own Google Gemini API key."
-)
-
-if default_api_key and api_key == default_api_key:
-    st.sidebar.success("✅ Live Gemini AI active via Secrets")
-
-st.sidebar.divider()
-
-st.sidebar.title("📊 Project Information")
-
-st.sidebar.info("""
-**Project Name:** CyberShield AI
-
-**Domain:** Cybersecurity & Smart Meter Security
-
-**Tech Stack:**
-Python + Streamlit + Email Parser + Gemini AI
-
-**Modules:**
-
-📧 Phishing Email Detection
-
-🔐 Brute Force Attack Detection
-
-⚡ RDSS Smart Meter Tamper Detection
-
-📊 RDSS Consumption Anomaly Detection
-
-⚡ RDSS Feeder Loss Analysis
-
-🔌 RDSS Distribution Transformer Monitoring
-
-📄 AI Incident Report Generator
-
-**Features:**
-
-✅ Email Spoofing Detection
-
-✅ SPF / DKIM Validation
-
-✅ URL & IP Risk Analysis
-
-✅ Login Log Analysis
-
-✅ Smart Meter Event Analysis
-
-✅ Energy Theft Indicators
-
-✅ AI-Powered Security Assessment
-
-✅ Downloadable Incident Reports
-""")
-
-# ----------------------------------
-# HEADER
-# ----------------------------------
-
-st.title("🛡️ CyberShield AI")
-st.subheader("AI-Powered Cybersecurity Defense Suite")
-# ----------------------------------
-# INPUT OPTIONS (FILE UPLOAD OR TEXT)
-# ----------------------------------
-uploaded_file = st.file_uploader(
-    "📂 Upload a raw `.eml` email file (Optional — enables Header & Spoofing"
-    " checks)",
-    type=["eml"],
-)
-
-header_findings = []
-header_score = 0
-email_headers = {}
-
-if uploaded_file is not None:
-  msg = BytesParser(policy=policy.default).parsebytes(uploaded_file.read())
-  email_headers["From"] = str(msg.get("From", "Unknown"))
-  email_headers["Reply-To"] = str(msg.get("Reply-To", "None"))
-  email_headers["Subject"] = str(msg.get("Subject", "No Subject"))
-  email_headers["Authentication-Results"] = str(
-      msg.get("Authentication-Results", "Not Present")
-  )
-
-  # Extract plain text body
-  body_part = msg.get_body(preferencelist=("plain", "html"))
-  if body_part:
-    st.session_state.email_text = body_part.get_content()
-
-  # Check From vs Reply-To mismatch
-  if email_headers["Reply-To"] != "None":
-    from_domain = re.findall(r"@([\w.-]+)", email_headers["From"])
-    reply_domain = re.findall(r"@([\w.-]+)", email_headers["Reply-To"])
-    if from_domain and reply_domain and from_domain[0] != reply_domain[0]:
-      header_findings.append(
-          f"Sender Spoofing Risk: `From` domain (`{from_domain[0]}`) does not"
-          f" match `Reply-To` domain (`{reply_domain[0]}`)"
-      )
-      header_score += 4
-
-  # Check SPF / DKIM failures
-  auth_lower = email_headers["Authentication-Results"].lower()
-  if "spf=fail" in auth_lower or "spf=softfail" in auth_lower:
-    header_findings.append("SPF Authentication Failed (Unauthorized mail server)")
-    header_score += 3
-  if "dkim=fail" in auth_lower:
-    header_findings.append("DKIM Signature Verification Failed")
-    header_score += 3
-
-col1, col2, col3 = st.columns(3)
-with col1:
-  if st.button("✅ Load Safe Email", use_container_width=True):
-    st.session_state.email_text = SAFE_EMAIL
-    st.rerun()
-with col2:
-  if st.button("🚨 Load Phishing Email", use_container_width=True):
-    st.session_state.email_text = PHISHING_EMAIL
-    st.rerun()
-with col3:
-  if st.button("🗑 Clear", use_container_width=True):
-    st.session_state.email_text = ""
-    st.rerun()
-
-email_text = st.text_area(
-    "📧 Email Body Content",
-    key="email_text",
-    height=220,
-    placeholder="Paste suspicious email content here or upload an .eml file above...",
-)
+SAFE_EMAIL = "Hello John,\nYour interview is scheduled for Monday at 10 AM.\nRegards, HR Team"
+PHISH_EMAIL = "URGENT SECURITY ALERT!\nYour bank account has been suspended. Verify your password immediately.\nClick here: http://192.0.2.10/login\nSecurity Department"
+LOGIN_SAMPLE = "192.168.1.10 Failed\n192.168.1.10 Failed\n192.168.1.10 Failed\n192.168.1.10 Failed\n10.0.0.8 Failed\n10.0.0.8 Success"
+TAMPER_SAMPLE = "MeterID,Event\nSM1001,Cover Open\nSM1001,Magnetic Influence\nSM1002,Reverse Current"
+CONSUMPTION_SAMPLE = "Month,kWh\nJan,320\nFeb,315\nMar,322\nApr,19"
+FEEDER_SAMPLE = "Feeder,Energy_In,Energy_Billed\nFDR-01,10000,8500\nFDR-02,9000,8900\nFDR-03,12000,9500"
+DT_SAMPLE = "Transformer,Loading_Percent\nDT-01,125\nDT-02,75\nDT-03,210"
+PRIVACY_SAMPLE = "ConsumerName,Mobile,MeterID,Consumption\nDemo Consumer,9876543210,SM1001,320\nExample User,9123456789,SM1002,210"
 
 
-# ----------------------------------
-# URL INSPECTION ENGINE
-# ----------------------------------
-def analyze_urls(urls):
-  url_findings = []
-  url_score = 0
-  shorteners = ("bit.ly", "tinyurl.com", "t.co", "goo.gl", "ow.ly", "is.gd")
-  risky_tlds = (".xyz", ".top", ".tk", ".ml", ".ga", ".cf", ".gq", ".click")
-
-  for url in urls:
-    url_lower = url.lower()
-    if url_lower.startswith("http://"):
-      url_findings.append(f"Unencrypted HTTP link (`{url}`)")
-      url_score += 2
-    if re.search(r"https?://\d{1,3}(?:\.\d{1,3}){3}", url_lower):
-      url_findings.append(f"Raw IP address in URL (`{url}`)")
-      url_score += 4
-    if any(short in url_lower for short in shorteners):
-      url_findings.append(f"URL shortener hiding destination (`{url}`)")
-      url_score += 3
-    if any(tld in url_lower for tld in risky_tlds):
-      url_findings.append(f"High-risk top-level domain (`{url}`)")
-      url_score += 2
-    if "@" in url_lower:
-      url_findings.append(f"Obfuscated `@` redirect in URL (`{url}`)")
-      url_score += 3
-
-  return url_findings, url_score
+def input_area(prefix, label, sample, types=("txt", "csv", "log")):
+    """Keep all three methods visible; uploaded data takes priority when present."""
+    key = prefix + "_text"
+    if key not in st.session_state:
+        st.session_state[key] = ""
+    a, b = st.columns(2)
+    with a:
+        if st.button("📄 Load Sample", key=prefix + "_sample"):
+            st.session_state[key] = sample
+    with b:
+        if st.button("🗑 Clear Pasted Data", key=prefix + "_clear"):
+            st.session_state[key] = ""
+    uploaded = st.file_uploader("📂 Upload " + label, type=list(types), key=prefix + "_upload")
+    pasted = st.text_area("Or paste " + label, key=key, height=155)
+    if uploaded is not None:
+        try:
+            content = uploaded.getvalue().decode("utf-8-sig")
+            if len(content) > 1_000_000:
+                st.error("File is too large. Limit this demo to 1 MB of text.")
+                return ""
+            st.caption("Using uploaded file: " + uploaded.name + ". Remove it to analyze pasted/sample data.")
+            return content
+        except UnicodeDecodeError:
+            st.error("File must be UTF-8 text. Export the log or CSV as UTF-8 and retry.")
+            return ""
+    return pasted
 
 
-# ----------------------------------
-# PHISHING DETECTION ENGINE
-# ----------------------------------
-def detect_phishing(email, extra_findings, extra_score):
-  score = extra_score
-  findings = list(extra_findings)
-
-  indicators = {
-      "urgent": ("Urgency Tactic", 2),
-      "verify": ("Credential Verification Request", 2),
-      "password": ("Sensitive Information Request", 3),
-      "login": ("Credential Harvesting Attempt", 2),
-      "click here": ("Suspicious Link Prompt", 2),
-      "immediately": ("Pressure Technique", 1),
-      "bank": ("Financial Targeting", 2),
-      "account suspended": ("Fear Manipulation", 3),
-      "security alert": ("False Security Warning", 2),
-      "confirm your account": ("Account Verification Scam", 2),
-      "update your account": ("Fake Update Request", 2),
-      "limited time": ("Artificial Urgency", 1),
-  }
-
-  email_lower = email.lower()
-  for phrase, (description, points) in indicators.items():
-    if re.search(rf"\b{re.escape(phrase)}\b", email_lower):
-      findings.append(f'{description} (matched: `"{phrase}"`)')
-      score += points
-
-  urls = re.findall(r"https?://[^\s]+|www\.[^\s]+", email)
-  if urls:
-    findings.append(f"External Link(s) Present ({len(urls)} found)")
-    score += 1
-    url_findings, url_score = analyze_urls(urls)
-    findings.extend(url_findings)
-    score += url_score
-
-  if score <= 2:
-    risk = "SAFE ✅"
-    confidence = 96 if score == 0 else (85 if score == 1 else 72)
-  elif score <= 6:
-    risk = "SUSPICIOUS ⚠️"
-    confidence = 65 + (score * 4)
-  else:
-    risk = "HIGH RISK 🚨"
-    confidence = min(82 + (score * 2), 99)
-
-  return risk, score, findings, urls, confidence
-
-
-# ----------------------------------
-# AI EXPLANATION ENGINE
-# ----------------------------------
-def generate_ai_explanation(email, risk, findings, user_api_key):
-  if user_api_key and GENAI_AVAILABLE:
+def csv_rows(text, columns, aliases=None):
+    """Parse CSV with optional header; fail visibly rather than silently skipping records."""
+    aliases = aliases or []
+    lines = [line for line in text.splitlines() if line.strip()]
+    if not lines:
+        raise ValueError("No data provided. Upload, paste, or load a sample first.")
     try:
-      client = genai.Client(api_key=user_api_key)
-      prompt = (
-          "You are a cybersecurity analyst. Summarize why this email was"
-          f" classified as {risk}, explain the red flags, and give 3"
-          f" actionable next steps.\nFindings: {findings}\nEmail:\n{email}"
-      )
-      response = client.models.generate_content(
-          model="gemini-3.5-flash-lite", contents=prompt
-      )
-      return f"### 🤖 Live Gemini AI Security Assessment\n\n{response.text}"
-    except Exception as e:
-      st.warning(f"Live AI API call failed ({e}). Using heuristic report.")
-
-  if not findings:
-    return (
-        "### 🤖 AI Security Assessment\n\n**Risk Level:** LOW — No phishing"
-        " tactics, header anomalies, or malicious links detected."
-    )
-
-  bullets = "\n".join([f"- {item}" for item in findings])
-  return f"""### 🤖 AI Security Assessment
-**Risk Classification:** {risk}
-
-**Flagged Attack Indicators:**
-{bullets}
-
-**Recommended Actions:**
-1. Do not click links or download attachments.
-2. Verify the sender through an official website or phone number.
-3. Report the email to your security team and enable MFA.
-"""
+        rows = list(csv.reader(lines, skipinitialspace=True))
+    except csv.Error as exc:
+        raise ValueError("Invalid CSV formatting: " + str(exc)) from exc
+    header_options = [tuple(c.lower() for c in columns)] + [tuple(c.lower() for c in option) for option in aliases]
+    if tuple(c.strip().lower() for c in rows[0]) in header_options:
+        rows = rows[1:]
+    if not rows:
+        raise ValueError("The file contains a header but no data rows.")
+    for i, row in enumerate(rows, start=2):
+        if len(row) != len(columns) or any(not cell.strip() for cell in row):
+            raise ValueError(f"Invalid data row {i}: expected {len(columns)} nonempty comma-separated fields. Got: {row}")
+    return [[cell.strip() for cell in row] for row in rows]
 
 
-# ----------------------------------
-# ANALYZE & REPORT
-# ----------------------------------
-if st.button("🔎 Analyze Email", type="primary"):
-  if email_text.strip() == "":
-    st.warning("Please enter email content or upload an `.eml` file.")
-  else:
-    risk, score, findings, urls, confidence = detect_phishing(
-        email_text, header_findings, header_score
-    )
-
-    st.divider()
-    c1, c2, c3 = st.columns(3)
-    c1.metric("Threat Score", score)
-    c2.metric("Indicators Flagged", len(findings))
-    c3.metric("Engine Confidence", f"{confidence}%")
-
-    st.divider()
-    if "SAFE" in risk:
-      st.success(f"**Classification:** {risk}")
-    elif "SUSPICIOUS" in risk:
-      st.warning(f"**Classification:** {risk}")
-    else:
-      st.error(f"**Classification:** {risk}")
-
-    if email_headers:
-      with st.expander("📨 Parsed Email Headers (.eml)", expanded=True):
-        st.json(email_headers)
-
-    col_left, col_right = st.columns([1.2, 1])
-    with col_left:
-      st.subheader("🚨 Detected Indicators")
-      if findings:
-        for item in findings:
-          st.markdown(f"• {item}")
-      else:
-        st.success("No phishing indicators detected.")
-
-    with col_right:
-      st.subheader("🔗 Extracted URLs")
-      if urls:
-        for url in urls:
-          st.code(url, language="text")
-      else:
-        st.info("No URLs found.")
-
-    st.divider()
-    ai_summary = generate_ai_explanation(email_text, risk, findings, api_key)
-    st.markdown(ai_summary)
-
-    # Downloadable Report
-# ======================================================
-# ======================================================
-# BRUTE FORCE ATTACK DETECTION & LOG ANALYSIS
-# ======================================================
-
-st.divider()
-
-st.header("🔐 Brute Force Attack Detection & Log Analysis")
-
-SAMPLE_LOGS = """
-192.168.1.10 Failed
-192.168.1.10 Failed
-192.168.1.10 Failed
-192.168.1.10 Failed
-
-10.0.0.8 Failed
-10.0.0.8 Failed
-
-172.16.1.15 Success
-"""
-
-# Session state
-if "logs_text" not in st.session_state:
-    st.session_state.logs_text = ""
-
-# Buttons
-col1, col2 = st.columns(2)
-
-with col1:
-    if st.button("📄 Load Sample Logs"):
-        st.session_state.logs_text = SAMPLE_LOGS
-        st.rerun()
-
-with col2:
-    if st.button("🗑 Clear Logs"):
-        st.session_state.logs_text = ""
-        st.rerun()
-
-# Upload file option
-uploaded_log = st.file_uploader(
-    "📂 Upload Login Log File",
-    type=["txt", "log", "csv"]
-)
-
-if uploaded_log is not None:
-
+def number(value, field):
     try:
-        logs_text = uploaded_log.read().decode("utf-8")
-
-        st.success(
-            f"✅ Uploaded: {uploaded_log.name}"
-        )
-
-        st.text_area(
-            "Uploaded Log Content",
-            value=logs_text,
-            height=250
-        )
-
-    except Exception:
-        st.error(
-            "Unable to read uploaded file."
-        )
-        logs_text = ""
-
-else:
-
-    logs_text = st.text_area(
-        "Or Paste Login Logs",
-        key="logs_text",
-        height=250,
-        placeholder="""
-192.168.1.10 Failed
-192.168.1.10 Failed
-192.168.1.10 Failed
-192.168.1.10 Success
-"""
-    )
-
-# ------------------------------------------------------
-# Detection Engine
-# ------------------------------------------------------
-
-def detect_bruteforce(log_text):
-
-    failed_attempts = []
-
-    for line in log_text.splitlines():
-
-        line = line.strip()
-
-        if not line:
-            continue
-
-        parts = line.split()
-
-        if len(parts) >= 2:
-
-            ip = parts[0]
-            status = parts[-1]
-
-            if status.lower() == "failed":
-                failed_attempts.append(ip)
-
-    counts = Counter(failed_attempts)
-
-    suspicious_ips = {}
-
-    for ip, count in counts.items():
-
-        if count >= 3:
-            suspicious_ips[ip] = count
-
-    return suspicious_ips
-
-
-# ------------------------------------------------------
-# AI Report
-# ------------------------------------------------------
-
-def bruteforce_ai_report(ip, count):
-
-    return f"""
-### 🤖 AI Attack Analysis
-
-**Risk Level:** HIGH
-
-**Suspicious IP:** `{ip}`
-
-**Failed Login Attempts:** `{count}`
-
-The repeated failed login attempts indicate a possible brute-force password attack.
-
-### Security Recommendations
-
-✅ Block suspicious IP addresses
-
-✅ Enable Multi-Factor Authentication (MFA)
-
-✅ Configure Account Lockout Policies
-
-✅ Enforce Strong Password Requirements
-
-✅ Review Authentication Logs
-
-✅ Monitor Failed Login Trends
-"""
-
-
-# ------------------------------------------------------
-# Analysis Button
-# ------------------------------------------------------
-
-if st.button("🔍 Analyze Login Logs", type="secondary"):
-
-    if not logs_text.strip():
-
-        st.warning(
-            "Please upload a log file or paste login logs."
-        )
-
-    else:
-
-        suspicious_ips = detect_bruteforce(logs_text)
-
-        if suspicious_ips:
-
-            st.error(
-                "🚨 Possible Brute Force Attack Detected"
-            )
-
-            st.subheader(
-                "Suspicious IP Addresses"
-            )
-
-            for ip, count in suspicious_ips.items():
-
-                col1, col2 = st.columns(2)
-
-                with col1:
-                    st.metric(
-                        "IP Address",
-                        ip
-                    )
-
-                with col2:
-                    st.metric(
-                        "Failed Attempts",
-                        count
-                    )
-
-                st.markdown(
-                    bruteforce_ai_report(
-                        ip,
-                        count
-                    )
-                )
-
-        else:
-
-            st.success(
-                "✅ No Brute Force Activity Detected"
-            )
-
-            st.info(
-                "No IP address exceeded the failed-login threshold."
-            )
-# ======================================================
-# RDSS SMART METER TAMPER DETECTION
-# ======================================================
-
-st.divider()
-
-st.header("⚡ RDSS Smart Meter Tamper Detection")
-
-TAMPER_SAMPLE = """
-MeterID,Event
-
-SM1001,Cover Open
-SM1001,Magnetic Influence
-SM1001,Reverse Current
-"""
-
-if "rdss_tamper" not in st.session_state:
-    st.session_state.rdss_tamper = ""
-
-c1, c2 = st.columns(2)
-
-with c1:
-    if st.button("⚡ Load Tamper Sample"):
-        st.session_state.rdss_tamper = TAMPER_SAMPLE
-        st.rerun()
-
-with c2:
-    if st.button("🗑 Clear Tamper Events"):
-        st.session_state.rdss_tamper = ""
-        st.rerun()
-
-uploaded_tamper = st.file_uploader(
-    "📂 Upload Meter Tamper Events",
-    type=["txt", "csv", "log"],
-    key="tamper_upload"
-)
-
-if uploaded_tamper:
-
-    tamper_text = uploaded_tamper.read().decode(
-        "utf-8"
-    )
-
-    st.success(
-        f"✅ Uploaded: {uploaded_tamper.name}"
-    )
-
-else:
-
-    tamper_text = st.text_area(
-        "Or Paste Tamper Events",
-        key="rdss_tamper",
-        height=180
-    )
-
-
-def analyze_tamper(data):
-
-    score = 0
-    findings = []
-
-    rules = {
-        "cover open": 3,
-        "magnetic influence": 5,
-        "reverse current": 4,
-        "terminal open": 3,
-        "current imbalance": 2,
-        "neutral disturbance": 3
-    }
-
-    text = data.lower()
-
-    for event, points in rules.items():
-
-        if event in text:
-
-            findings.append(event.title())
-            score += points
-
-    if score >= 8:
-        risk = "HIGH 🚨"
-    elif score >= 4:
-        risk = "MEDIUM ⚠️"
-    else:
-        risk = "LOW ✅"
-
-    return risk, score, findings
-
-
-if st.button(
-    "🔍 Analyze Tamper Events"
-):
-
-    risk, score, findings = analyze_tamper(
-        tamper_text
-    )
-
-    st.metric(
-        "Tamper Score",
-        score
-    )
-
-    if "HIGH" in risk:
-        st.error(risk)
-
-    elif "MEDIUM" in risk:
-        st.warning(risk)
-
-    else:
-        st.success(risk)
-
-    for item in findings:
-        st.write("•", item)
-
-
-# ======================================================
-# RDSS CONSUMPTION ANOMALY DETECTION
-# ======================================================
-
-st.divider()
-
-st.header("📊 RDSS Consumption Anomaly Detection")
-
-CONSUMPTION_SAMPLE = """
-Jan,320
-Feb,315
-Mar,322
-Apr,19
-"""
-
-if "rdss_consumption" not in st.session_state:
-    st.session_state.rdss_consumption = ""
-
-c1, c2 = st.columns(2)
-
-with c1:
-    if st.button("📊 Load Consumption Sample"):
-        st.session_state.rdss_consumption = (
-            CONSUMPTION_SAMPLE
-        )
-        st.rerun()
-
-with c2:
-    if st.button("🗑 Clear Consumption"):
-        st.session_state.rdss_consumption = ""
-        st.rerun()
-
-uploaded_consumption = st.file_uploader(
-    "📂 Upload Consumption File",
-    type=["txt", "csv"],
-    key="consumption_upload"
-)
-
-if uploaded_consumption:
-
-    consumption_text = (
-        uploaded_consumption
-        .read()
-        .decode("utf-8")
-    )
-
-    st.success(
-        f"✅ Uploaded: {uploaded_consumption.name}"
-    )
-
-else:
-
-    consumption_text = st.text_area(
-        "Or Paste Consumption Data",
-        key="rdss_consumption",
-        height=180
-    )
-
-
-def analyze_consumption(data):
-
-    values = []
-
-    for line in data.splitlines():
-
-        if "," in line:
-
-            try:
-
-                month, units = line.split(",")
-
-                values.append(
-                    float(units)
-                )
-
-            except:
-                pass
-
-    if len(values) < 2:
+        n = float(value)
+    except ValueError as exc:
+        raise ValueError(f"{field} must be numeric, got '{value}'.") from exc
+    if not (-1e15 < n < 1e15):
+        raise ValueError(f"{field} is outside the supported range.")
+    return n
+
+
+def show_error(exc):
+    st.error(str(exc))
+
+
+def gemini_explanation(prompt, api_key):
+    if not api_key or not GEMINI_AVAILABLE:
+        return None
+    try:
+        client = genai.Client(api_key=api_key)
+        response = client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
+        return response.text
+    except Exception as exc:
+        st.warning("Gemini unavailable; showing rule-based explanation. " + str(exc))
         return None
 
-    average = (
-        sum(values[:-1])
-        / len(values[:-1])
-    )
 
-    latest = values[-1]
-
-    drop = (
-        ((average - latest) / average)
-        * 100
-    )
-
-    if drop >= 70:
-
-        return (
-            "HIGH 🚨",
-            round(drop, 2)
-        )
-
-    return (
-        "NORMAL ✅",
-        round(drop, 2)
-    )
+def risk_notice(level):
+    if level == "HIGH":
+        st.error("HIGH risk: investigate")
+    elif level == "MEDIUM":
+        st.warning("MEDIUM risk: review")
+    else:
+        st.success("No configured high-risk threshold exceeded. This does not establish safety.")
 
 
-if st.button(
-    "📈 Analyze Consumption"
-):
+st.title("🛡️ CyberShield AI")
+st.subheader("Cyber Defense, RDSS Smart Meter Analytics & DPDPA Privacy Audit")
+st.caption("Educational decision-support prototype. Rule-based alerts are not proof of an attack, energy theft, or legal compliance.")
 
-    result = analyze_consumption(
-        consumption_text
-    )
+api_key = ""
+try:
+    api_key = st.secrets.get("GEMINI_API_KEY", "")
+except Exception:
+    pass
+st.sidebar.title("⚙️ Settings")
+api_key = st.sidebar.text_input("Gemini API key (optional)", value=api_key, type="password")
+st.sidebar.caption("AI explanations are optional. Do not send real consumer data, passwords, or sensitive logs to an external AI model.")
+st.sidebar.markdown("**Modules**\n\n📧 Phishing\n\n🔐 Brute Force\n\n⚡ Meter Tamper\n\n📈 Consumption\n\n🔌 Feeder Loss\n\n🏭 Transformer\n\n📄 Incident Report\n\n🔏 DPDPA Audit")
 
-    if result:
+tabs = st.tabs(["📧 Phishing", "🔐 Brute Force", "⚡ Tamper", "📈 Consumption", "🔌 Feeder", "🏭 DT", "📄 Incident Report", "🔏 DPDPA Audit"])
 
-        risk, drop = result
-
-        st.metric(
-            "Usage Drop %",
-            f"{drop}%"
-        )
-
-        if "HIGH" in risk:
-
-            st.error(
-                "⚠ Possible Energy Theft / Bypass"
-            )
-
+with tabs[0]:
+    st.header("Phishing Email Detection")
+    if "email_body" not in st.session_state:
+        st.session_state.email_body = ""
+    x, y, z = st.columns(3)
+    with x:
+        if st.button("Load Safe Email"):
+            st.session_state.email_body = SAFE_EMAIL
+    with y:
+        if st.button("Load Phishing Email"):
+            st.session_state.email_body = PHISH_EMAIL
+    with z:
+        if st.button("Clear Email"):
+            st.session_state.email_body = ""
+    eml = st.file_uploader("Upload .eml (optional)", type=["eml"])
+    header_flags = []
+    headers = {}
+    extracted_body = ""
+    if eml:
+        try:
+            msg = BytesParser(policy=policy.default).parsebytes(eml.getvalue())
+            headers = {field: str(msg.get(field, "")) for field in ("From", "Reply-To", "Subject", "Authentication-Results")}
+            part = msg.get_body(preferencelist=("plain", "html"))
+            if part:
+                extracted_body = part.get_content()
+            from_domain = re.findall(r"@([\w.-]+)", headers["From"])
+            reply_domain = re.findall(r"@([\w.-]+)", headers["Reply-To"])
+            if from_domain and reply_domain and from_domain[0].lower() != reply_domain[0].lower():
+                header_flags.append("From / Reply-To domain mismatch")
+            auth = headers["Authentication-Results"].lower()
+            if "spf=fail" in auth or "spf=softfail" in auth:
+                header_flags.append("SPF failure reported")
+            if "dkim=fail" in auth:
+                header_flags.append("DKIM failure reported")
+        except Exception as exc:
+            show_error(ValueError("Unable to parse .eml: " + str(exc)))
+    typed_email = st.text_area("Email body", key="email_body", height=170)
+    email = extracted_body if eml and extracted_body else typed_email
+    if extracted_body:
+        st.caption("Analyzing the uploaded .eml body. Remove the upload to analyze pasted/sample text.")
+    if st.button("Analyze Email", key="email_analyze"):
+        if not email.strip():
+            st.warning("Paste an email or upload a valid .eml file.")
         else:
+            rules = {"urgent": 2, "verify": 2, "password": 3, "login": 2, "click here": 2, "immediately": 1, "account suspended": 3, "security alert": 2}
+            findings = list(header_flags)
+            score = len(header_flags) * 3
+            for phrase, points in rules.items():
+                if re.search(r"\b" + re.escape(phrase) + r"\b", email, re.I):
+                    findings.append("Phrase: " + phrase)
+                    score += points
+            urls = re.findall(r"https?://[^\s<>\"']+|www\.[^\s<>\"']+", email)
+            for url in urls:
+                findings.append("Link present: " + url)
+                score += 1
+                parsed = urlparse(url if url.startswith("http") else "https://" + url)
+                if parsed.scheme == "http":
+                    findings.append("Unencrypted HTTP link")
+                    score += 2
+                try:
+                    ipaddress.ip_address(parsed.hostname or "")
+                    findings.append("IP address used instead of hostname")
+                    score += 4
+                except ValueError:
+                    pass
+            level = "HIGH" if score > 6 else "MEDIUM" if score > 2 else "LOW"
+            st.metric("Heuristic threat score", score)
+            risk_notice(level)
+            if headers:
+                with st.expander("Parsed headers"):
+                    st.json(headers)
+            st.write("**Indicators:**", findings if findings else "None detected by these rules")
+            st.write("**Extracted URLs:**", urls)
+            st.markdown("**Recommendations:** Verify sender independently, avoid unknown links, and report suspicious emails.")
+            if st.checkbox("Request Gemini explanation (do not use sensitive data)", key="phish_ai"):
+                result = gemini_explanation("Explain these synthetic phishing findings and safe next steps. Findings: " + repr(findings), api_key)
+                if result:
+                    st.markdown(result)
+            st.download_button("Download phishing findings", f"CyberShield AI phishing assessment\nRisk: {level}\nScore: {score}\nFindings:\n" + "\n".join(findings), file_name="phishing_findings.txt")
 
-            st.success(
-                "Consumption Pattern Normal"
-            )
-
-
-# ======================================================
-# AI INCIDENT REPORT GENERATOR
-# ======================================================
-
-st.divider()
-
-st.header("📄 AI Incident Report Generator")
-
-incident_type = st.selectbox(
-    "Incident Type",
-    [
-        "Phishing Attack",
-        "Brute Force Attack",
-        "Smart Meter Tampering",
-        "Consumption Anomaly"
-    ]
-)
-
-severity = st.selectbox(
-    "Severity",
-    [
-        "Low",
-        "Medium",
-        "High",
-        "Critical"
-    ]
-)
-
-uploaded_notes = st.file_uploader(
-    "📂 Upload Incident Notes",
-    type=["txt"],
-    key="incident_notes"
-)
-
-if uploaded_notes:
-
-    incident_details = (
-        uploaded_notes
-        .read()
-        .decode("utf-8")
-    )
-
-else:
-
-    incident_details = st.text_area(
-        "Incident Details",
-        height=180
-    )
-
-
-if st.button(
-    "📄 Generate Incident Report"
-):
-
-    incident_id = (
-        "INC-"
-        + datetime.now().strftime(
-            "%Y%m%d%H%M%S"
-        )
-    )
-
-    report = f"""
-CyberShield AI Incident Report
-
-Incident ID:
-{incident_id}
-
-Date:
-{datetime.now()}
-
-Incident Type:
-{incident_type}
-
-Severity:
-{severity}
-
-Details:
-{incident_details}
-
-Recommended Actions
-
-• Investigate Immediately
-
-• Preserve Logs
-
-• Notify Operations Team
-
-• Verify Affected Assets
-
-• Perform Root Cause Analysis
-"""
-
-    st.text_area(
-        "Generated Report",
-        value=report,
-        height=300
-    )
-
-    st.download_button(
-        "⬇ Download Report",
-        report,
-        file_name=f"{incident_id}.txt"
-    )
-  # ======================================================
-# RDSS FEEDER LOSS ANALYSIS
-# ======================================================
-
-st.divider()
-
-st.header("⚡ RDSS Feeder Loss Analysis")
-
-FEEDER_SAMPLE = """
-FDR-01,10000,8500
-FDR-02,9000,8900
-"""
-
-if "feeder_text" not in st.session_state:
-    st.session_state.feeder_text = ""
-
-c1, c2 = st.columns(2)
-
-with c1:
-    if st.button("⚡ Load Feeder Sample"):
-        st.session_state.feeder_text = FEEDER_SAMPLE
-        st.rerun()
-
-with c2:
-    if st.button("🗑 Clear Feeder Data"):
-        st.session_state.feeder_text = ""
-        st.rerun()
-
-uploaded_feeder = st.file_uploader(
-    "📂 Upload Feeder Data",
-    type=["txt", "csv"],
-    key="feeder_upload"
-)
-
-if uploaded_feeder:
-    feeder_text = uploaded_feeder.read().decode("utf-8")
-else:
-    feeder_text = st.text_area(
-        "Or Paste Feeder Data",
-        key="feeder_text",
-        height=200
-    )
-
-if st.button("📊 Analyze Feeder Loss"):
-
-    for line in feeder_text.splitlines():
-
-        if "," in line:
-
+with tabs[1]:
+    st.header("Brute Force Login Detection")
+    st.caption("Expected format: IP Failed or IP Success, one attempt per line. Threshold: 3 failures per IP in the supplied data (no time-window inference).")
+    logs = input_area("bf", "authentication logs", LOGIN_SAMPLE)
+    if st.button("Analyze Login Logs"):
+        if not logs.strip():
+            st.warning("Upload, paste or load login logs first.")
+        else:
             try:
+                failures = Counter()
+                successes = 0
+                for i, line in enumerate(logs.splitlines(), 1):
+                    if not line.strip():
+                        continue
+                    parts = line.split()
+                    if len(parts) != 2 or parts[1].lower() not in ("failed", "success"):
+                        raise ValueError(f"Line {i}: use 'IP Failed' or 'IP Success'.")
+                    try:
+                        ipaddress.ip_address(parts[0])
+                    except ValueError as exc:
+                        raise ValueError(f"Line {i}: invalid IP address '{parts[0]}'.") from exc
+                    if parts[1].lower() == "failed":
+                        failures[parts[0]] += 1
+                    else:
+                        successes += 1
+                flagged = {ip: count for ip, count in failures.items() if count >= 3}
+                a, b, c = st.columns(3)
+                a.metric("Failed attempts", sum(failures.values()))
+                b.metric("Successful attempts", successes)
+                c.metric("Flagged IPs", len(flagged))
+                risk_notice("HIGH" if flagged else "LOW")
+                st.dataframe(pd.DataFrame([{"IP": ip, "Failed attempts": count, "Flagged": count >= 3} for ip, count in failures.items()]), hide_index=True)
+                st.markdown("**Recommended actions:** Review the time window, MFA events and account IDs; rate-limit or temporarily restrict verified malicious sources.")
+                st.download_button("Download login findings", "Flagged IPs:\n" + "\n".join(f"{ip}: {count} failures" for ip, count in flagged.items()), file_name="bruteforce_findings.txt")
+            except ValueError as exc:
+                show_error(exc)
 
-                feeder, energy_in, billed = line.split(",")
+with tabs[2]:
+    st.header("RDSS Smart Meter Tamper Events")
+    st.caption("CSV format: MeterID,Event. Event flags require meter-event verification and field investigation.")
+    data = input_area("tamper", "meter event data", TAMPER_SAMPLE)
+    if st.button("Analyze Tamper Events"):
+        try:
+            rows = csv_rows(data, ("MeterID", "Event"))
+            rules = {"cover open": 3, "magnetic influence": 5, "reverse current": 4, "terminal open": 3, "neutral disturbance": 3, "current imbalance": 2}
+            result = []
+            for meter, event in rows:
+                points = rules.get(event.lower(), 0)
+                result.append({"Meter": meter, "Event": event, "Score": points, "Flagged": points > 0})
+            df = pd.DataFrame(result)
+            st.metric("Flagged events", int(df["Flagged"].sum()))
+            st.dataframe(df, hide_index=True)
+            by_meter = df.groupby("Meter")["Score"].sum().reset_index()
+            st.bar_chart(by_meter.set_index("Meter"))
+            st.info("Tamper events are indicators, not proof of theft. Verify timestamps, meter diagnostics and site conditions.")
+        except ValueError as exc:
+            show_error(exc)
 
-                energy_in = float(energy_in)
-                billed = float(billed)
+with tabs[3]:
+    st.header("RDSS Consumption Anomaly Detection")
+    st.caption("CSV format: Month,kWh, chronological order. Compares latest reading against average of previous readings.")
+    data = input_area("consumption", "monthly consumption", CONSUMPTION_SAMPLE, ("csv", "txt"))
+    if st.button("Analyze Consumption"):
+        try:
+            rows = csv_rows(data, ("Month", "kWh"))
+            if len(rows) < 3:
+                raise ValueError("Provide at least 3 monthly readings (2 historical and 1 latest).")
+            records = [{"Month": month, "kWh": number(kwh, "kWh")} for month, kwh in rows]
+            if any(r["kWh"] < 0 for r in records):
+                raise ValueError("kWh cannot be negative in this simplified monthly consumption model.")
+            df = pd.DataFrame(records)
+            avg = df["kWh"].iloc[:-1].mean()
+            if avg <= 0:
+                raise ValueError("Historical average is zero. A percentage drop cannot be calculated.")
+            latest = df["kWh"].iloc[-1]
+            drop = (avg - latest) / avg * 100
+            st.metric("Latest vs historical average", f"{drop:.1f}% drop" if drop >= 0 else f"{-drop:.1f}% increase")
+            risk_notice("HIGH" if drop >= 70 else "MEDIUM" if drop >= 40 else "LOW")
+            st.line_chart(df.set_index("Month"))
+            st.dataframe(df, hide_index=True)
+            st.info("Consumption anomalies may reflect vacancies, seasonal demand, outages, faulty readings or tampering. Do not conclude energy theft from this result alone.")
+        except ValueError as exc:
+            show_error(exc)
 
-                loss = (
-                    (energy_in - billed)
-                    / energy_in
-                ) * 100
+with tabs[4]:
+    st.header("RDSS Feeder Energy Balance")
+    st.caption("CSV format: Feeder,Energy_In,Energy_Billed. Indicative energy gap, not a formal AT&C loss calculation.")
+    data = input_area("feeder", "feeder energy data", FEEDER_SAMPLE, ("csv", "txt"))
+    if st.button("Analyze Feeder Loss"):
+        try:
+            rows = csv_rows(data, ("Feeder", "Energy_In", "Energy_Billed"))
+            result = []
+            for feeder, incoming, billed in rows:
+                incoming, billed = number(incoming, "Energy_In"), number(billed, "Energy_Billed")
+                if incoming <= 0 or billed < 0:
+                    raise ValueError(f"{feeder}: Energy_In must be positive and Energy_Billed nonnegative.")
+                gap = (incoming - billed) / incoming * 100
+                result.append({"Feeder": feeder, "Energy gap %": round(gap, 2), "Review": gap > 10 or gap < 0})
+            df = pd.DataFrame(result)
+            st.dataframe(df, hide_index=True)
+            st.bar_chart(df.set_index("Feeder")[["Energy gap %"]])
+            st.metric("Feeders needing review", int(df["Review"].sum()))
+            st.caption("Negative gaps indicate a data reconciliation issue or differing measurement periods. Match billing periods and meter boundaries before interpretation.")
+        except ValueError as exc:
+            show_error(exc)
 
-                st.metric(
-                    feeder,
-                    f"{loss:.2f}% Loss"
-                )
+with tabs[5]:
+    st.header("RDSS Distribution Transformer Loading")
+    st.caption("CSV format: Transformer,Loading_Percent. Demo thresholds: >100% overloaded, >200% critical. Use actual equipment ratings and utility policy in production.")
+    data = input_area("dt", "transformer loading data", DT_SAMPLE, ("csv", "txt"))
+    if st.button("Analyze Transformer Loading"):
+        try:
+            rows = csv_rows(data, ("Transformer", "Loading_Percent"), aliases=[("Transformer", "Loading")])
+            result = []
+            for name, loading in rows:
+                value = number(loading, "Loading_Percent")
+                if value < 0:
+                    raise ValueError(f"{name}: loading cannot be negative.")
+                status = "Critical" if value > 200 else "Overloaded" if value > 100 else "Within demo threshold"
+                result.append({"Transformer": name, "Loading %": value, "Status": status})
+            df = pd.DataFrame(result)
+            st.dataframe(df, hide_index=True)
+            st.bar_chart(df.set_index("Transformer")[["Loading %"]])
+            st.metric("Overloaded / critical", int((df["Loading %"] > 100).sum()))
+        except ValueError as exc:
+            show_error(exc)
 
-                if loss > 10:
-                    st.warning(
-                        f"{feeder}: High Loss Detected"
-                    )
+with tabs[6]:
+    st.header("Incident Report Generator")
+    incident_type = st.selectbox("Incident type", ["Phishing", "Brute Force", "Meter Tamper", "Consumption Anomaly", "Feeder Energy Gap", "DT Overload", "Privacy Incident"])
+    severity = st.selectbox("Severity", ["Low", "Medium", "High", "Critical"])
+    asset = st.text_input("Affected asset / meter / feeder (use test identifiers)")
+    details = input_area("incident", "incident notes", "Example: Repeated failed logins observed in synthetic logs.", ("txt",))
+    if st.button("Generate Incident Report"):
+        if not details.strip():
+            st.warning("Enter incident details before generating a report.")
+        else:
+            timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            report = f"CyberShield AI - Incident Report\nCreated: {timestamp}\nType: {incident_type}\nSeverity (analyst selected): {severity}\nAsset: {asset or 'Not specified'}\n\nDetails:\n{details}\n\nActions:\n1. Validate the alert and scope.\n2. Preserve relevant evidence securely.\n3. Notify the responsible security/operations team.\n4. Contain confirmed threats proportionately.\n5. Document resolution and lessons learned.\n\nThis is a draft, not an automated incident determination."
+            st.text_area("Report preview", report, height=290)
+            st.download_button("⬇ Download Incident Report", report, file_name="cybershield_incident_report.txt", mime="text/plain")
 
-            except:
-                pass
-# ======================================================
-# RDSS TRANSFORMER HEALTH MONITORING
-# ======================================================
+AUDIT_CONTROLS = [
+    ("notice", "Clear privacy notice and stated purposes", "Review consumer-facing notices, purposes and language."),
+    ("basis", "Documented consent or other applicable lawful basis", "Review processing inventory and consent/legitimate-use records."),
+    ("minimization", "Purpose limitation and data minimization", "Review meter, billing and HES/MDMS data fields and access."),
+    ("safeguards", "Reasonable security safeguards", "Review MFA, encryption, logging, vulnerability and vendor controls."),
+    ("breach", "Personal data breach response", "Review escalation, evidence preservation and notification procedures."),
+    ("rights", "Data principal rights and grievance handling", "Review access, correction, erasure and grievance workflows."),
+    ("retention", "Retention and erasure schedules", "Review retention, deletion and backup handling policies."),
+    ("processors", "Processor and vendor governance", "Review HES/MDMS, cloud and third-party contracts."),
+]
+
+with tabs[7]:
+    st.header("DPDPA Compliance & Privacy Audit")
+    st.info("Preliminary readiness checklist for India's DPDP Act, 2023 and DPDP Rules, 2025. Obligations have phased commencement dates. This tool is not a legal opinion or compliance certification.")
+    organization = st.text_input("Organization / DISCOM (optional)", value="Demo DISCOM")
+    st.subheader("1. Audit controls")
+    statuses = {}
+    for code, label, evidence in AUDIT_CONTROLS:
+        statuses[code] = st.selectbox(label, ["Not assessed", "Implemented", "Partial", "Not implemented"], key="dpdpa_" + code)
+        st.caption("Evidence to request: " + evidence)
+    assessed = sum(status != "Not assessed" for status in statuses.values())
+    achieved = sum(1 if status == "Implemented" else 0.5 if status == "Partial" else 0 for status in statuses.values())
+    readiness = round(achieved / assessed * 100, 1) if assessed else 0
+    a, b, c = st.columns(3)
+    a.metric("Controls assessed", f"{assessed}/{len(AUDIT_CONTROLS)}")
+    b.metric("Indicative readiness", f"{readiness:.1f}%" if assessed else "N/A")
+    c.metric("Gaps / partial", sum(status in ("Partial", "Not implemented") for status in statuses.values()))
+    st.caption("Equal-weight demonstration score over assessed controls only. Not a statutory compliance score.")
+    st.subheader("2. Personal data screening")
+    st.warning("Use synthetic or anonymized data only. The scanner examines local uploaded/pasted text and does not send it to Gemini.")
+    privacy_text = input_area("privacy", "sample consumer data", PRIVACY_SAMPLE, ("txt", "csv"))
+    if st.button("Scan Personal Data Fields"):
+        if not privacy_text.strip():
+            st.warning("Upload, paste or load sample data first.")
+        else:
+            labels = {"Name": r"\b(?:consumername|customername|fullname|name)\b", "Mobile": r"\b(?:mobile|phone|contactnumber)\b", "Email": r"\b(?:email|e-mail)\b", "Address": r"\b(?:address|street)\b", "Meter ID": r"\b(?:meterid|meter_id|consumerid)\b"}
+            found = [label for label, pattern in labels.items() if re.search(pattern, privacy_text, re.I)]
+            mobile_like = len(re.findall(r"(?<!\d)[6-9]\d{9}(?!\d)", privacy_text))
+            st.write("**Potential personal-data fields:**", ", ".join(found) if found else "No known header labels found")
+            st.metric("Potential Indian mobile-number patterns", mobile_like)
+            st.info("This is pattern matching only. It cannot verify identities, lawful processing, consent or data classification.")
+    st.subheader("3. Audit observations and report")
+    notes = st.text_area("Auditor observations / evidence references (avoid real personal data)", key="audit_notes")
+    if st.button("Generate DPDPA Audit Report", type="primary"):
+        date = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        lines = ["CYBERSHIELD AI - PRELIMINARY DPDPA PRIVACY AUDIT", f"Organization: {organization}", f"Generated: {date}", "Scope: Demo RDSS smart metering and consumer data processing", f"Controls assessed: {assessed}/{len(AUDIT_CONTROLS)}", f"Indicative readiness: {readiness:.1f}%" if assessed else "Indicative readiness: Not assessed", "", "CONTROL ASSESSMENTS:"]
+        for code, label, evidence in AUDIT_CONTROLS:
+            lines.extend([f"- {label}: {statuses[code]}", f"  Suggested evidence: {evidence}"])
+            if statuses[code] in ("Partial", "Not implemented"):
+                lines.append("  Recommended action: Document the gap, assign an owner, and verify remediation with evidence.")
+        lines.extend(["", "AUDITOR OBSERVATIONS:", notes or "None provided", "", "PRIORITY NEXT STEPS:", "1. Validate processing inventory and applicable legal basis.", "2. Review notice, security controls, vendor agreements and retention.", "3. Confirm rights and breach response workflows with responsible teams.", "4. Map each control to its applicable commencement date and legal requirement.", "", "DISCLAIMER: Preliminary self-assessment only. No legal certification or actual system verification. The DPDP Act and Rules have phased commencement. Confirm current obligations using official Gazette notifications and qualified legal advice.", "Official references: https://www.meity.gov.in/ ; https://www.indiacode.nic.in/"])
+        report = "\n".join(lines)
+        st.session_state["dpdpa_report"] = report
+    if st.session_state.get("dpdpa_report"):
+        st.text_area("Audit report preview", st.session_state["dpdpa_report"], height=330)
+        st.download_button("⬇ Download DPDPA Audit Report (.txt)", st.session_state["dpdpa_report"], file_name="CyberShield_DPDPA_Audit_Report.txt", mime="text/plain")
 
 st.divider()
-
-st.header("🔌 RDSS Distribution Transformer Monitoring")
-
-DT_SAMPLE = """
-DT-01,250
-DT-02,75
-DT-03,130
-"""
-
-if "dt_text" not in st.session_state:
-    st.session_state.dt_text = ""
-
-c1, c2 = st.columns(2)
-
-with c1:
-    if st.button("🔌 Load DT Sample"):
-        st.session_state.dt_text = DT_SAMPLE
-        st.rerun()
-
-with c2:
-    if st.button("🗑 Clear DT Data"):
-        st.session_state.dt_text = ""
-        st.rerun()
-
-uploaded_dt = st.file_uploader(
-    "📂 Upload Transformer Data",
-    type=["txt", "csv"],
-    key="dt_upload"
-)
-
-if uploaded_dt:
-    dt_text = uploaded_dt.read().decode("utf-8")
-else:
-    dt_text = st.text_area(
-        "Or Paste Transformer Data",
-        key="dt_text",
-        height=200
-    )
-
-if st.button("🔍 Analyze Transformer Health"):
-
-    for line in dt_text.splitlines():
-
-        if "," in line:
-
-            try:
-
-                dt_id, loading = line.split(",")
-
-                loading = float(loading)
-
-                st.metric(
-                    dt_id,
-                    f"{loading}%"
-                )
-
-                if loading > 200:
-
-                    st.error(
-                        f"{dt_id}: Critical Overload"
-                    )
-
-                elif loading > 100:
-
-                    st.warning(
-                        f"{dt_id}: Overloaded"
-                    )
-
-                else:
-
-                    st.success(
-                        f"{dt_id}: Normal"
-                    )
-
-            except:
-                pass
+st.caption("CyberShield AI | Romendra Nath Dutta | Be10x Capstone | Synthetic demonstration data only")
