@@ -1,7 +1,16 @@
 import csv
+from html import escape
+from io import BytesIO
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_CENTER
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.units import mm
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, HRFlowable, Image, KeepTogether
 import io
 import ipaddress
 import re
+from pathlib import Path
 from collections import Counter
 from datetime import datetime
 from email import policy
@@ -125,9 +134,9 @@ except Exception:
 st.sidebar.title("⚙️ Settings")
 api_key = st.sidebar.text_input("Gemini API key (optional)", value=api_key, type="password")
 st.sidebar.caption("AI explanations are optional. Do not send real consumer data, passwords, or sensitive logs to an external AI model.")
-st.sidebar.markdown("**Modules**\n\n📧 Phishing\n\n🔐 Brute Force\n\n⚡ Meter Tamper\n\n📈 Consumption\n\n🔌 Feeder Loss\n\n🏭 Transformer\n\n📄 Incident Report\n\n🔏 DPDPA Audit")
+st.sidebar.markdown("**Modules**\n\n📧 Phishing\n\n🔐 Brute Force\n\n⚡ Meter Tamper\n\n📈 Consumption\n\n🔌 Feeder Loss\n\n🏭 Transformer\n\n📄 Incident Report\n\n🔏 DPDPA Audit\n\n🛡️ Cyber Safety")
 
-tabs = st.tabs(["📧 Phishing", "🔐 Brute Force", "⚡ Tamper", "📈 Consumption", "🔌 Feeder", "🏭 DT", "📄 Incident Report", "🔏 DPDPA Audit"])
+tabs = st.tabs(["📧 Phishing", "🔐 Brute Force", "⚡ Tamper", "📈 Consumption", "🔌 Feeder", "🏭 DT", "📄 Incident Report", "🔏 DPDPA Audit", "🛡️ Cyber Safety"])
 
 with tabs[0]:
     st.header("Phishing Email Detection")
@@ -362,6 +371,97 @@ AUDIT_CONTROLS = [
     ("processors", "Processor and vendor governance", "Review HES/MDMS, cloud and third-party contracts."),
 ]
 
+SAFETY_CONTROLS = [
+    ("mfa", "Enable MFA for HES, MDMS, cloud and admin accounts", "Enforce phishing-resistant MFA for privileged users and review exceptions."),
+    ("access", "Apply least privilege and periodic access reviews", "Remove unused accounts, use role-based access and separate vendor access."),
+    ("patch", "Maintain approved firmware and security patch procedures", "Track versions, verify signatures and schedule safe maintenance windows."),
+    ("network", "Segment OT/AMI from enterprise and public networks", "Restrict routes and use controlled gateways for vendor and remote access."),
+    ("logging", "Centralize authentication, meter-command and security logs", "Alert on repeated failures, unusual commands and unexpected configuration changes."),
+    ("backup", "Test offline/immutable backups and recovery", "Practice recovery of HES/MDMS configuration and critical services."),
+    ("crypto", "Protect consumer data in transit and at rest", "Use approved encryption, rotate credentials and protect secrets."),
+    ("vendor", "Review third-party and cloud security", "Require security obligations, incident contacts and access termination."),
+    ("incident", "Document incident response and escalation", "Define SOC/DISCOM roles, isolation approvals, evidence handling and notifications."),
+    ("privacy", "Minimize and restrict identifiable consumer data", "Review data retention, purpose, consent/other legal basis and audit trails."),
+]
+
+
+# Link the defensive controls to the privacy assessment using session-state values.
+# These are audit evidence gaps, not automatic legal violations.
+PRIVACY_SECURITY_MAP = {
+    "mfa": ("safeguards", "High"),
+    "access": ("safeguards", "High"),
+    "patch": ("safeguards", "Medium"),
+    "network": ("safeguards", "High"),
+    "logging": ("safeguards", "High"),
+    "backup": ("safeguards", "Medium"),
+    "crypto": ("safeguards", "High"),
+    "vendor": ("processors", "High"),
+    "incident": ("breach", "High"),
+    "privacy": ("minimization", "Medium"),
+}
+
+
+def privacy_security_findings():
+    findings = []
+    for code, label, action in SAFETY_CONTROLS:
+        status = st.session_state.get("safety_" + code, "Not assessed")
+        if status in ("Partial", "Missing"):
+            linked, priority = PRIVACY_SECURITY_MAP[code]
+            findings.append({
+                "Control": label,
+                "Status": status,
+                "Priority": priority if status == "Missing" else "Medium",
+                "DPDPA audit area": linked,
+                "Recommended action": action,
+            })
+    return findings
+
+
+def security_assessment_snapshot():
+    return tuple(st.session_state.get("safety_" + code, "Not assessed") for code, _, _ in SAFETY_CONTROLS)
+
+def build_audit_pdf(report_text):
+    """Create a readable multipage PDF from the exact combined audit text."""
+    output = BytesIO()
+    doc = SimpleDocTemplate(output, pagesize=A4, rightMargin=19*mm,
+                            leftMargin=19*mm, topMargin=20*mm, bottomMargin=20*mm,
+                            title="CyberShield AI - DPDPA Combined Audit")
+    styles = getSampleStyleSheet()
+    styles.add(ParagraphStyle(name="AuditTitle", parent=styles["Title"],
+                              fontName="Helvetica-Bold", fontSize=16, leading=20,
+                              textColor=colors.HexColor("#18365b"), spaceAfter=14))
+    styles.add(ParagraphStyle(name="AuditHeading", parent=styles["Heading2"],
+                              fontSize=10.5, leading=14, textColor=colors.HexColor("#18365b"),
+                              spaceBefore=11, spaceAfter=5, keepWithNext=True))
+    styles.add(ParagraphStyle(name="AuditBody", parent=styles["BodyText"],
+                              fontSize=9, leading=13, spaceAfter=3, wordWrap="CJK"))
+    logo_path = Path(__file__).with_name("cybershield_logo.png")
+    brand = []
+    if logo_path.is_file():
+        brand.append(Image(str(logo_path), width=22*mm, height=22*mm))
+        brand.append(Spacer(1, 7))
+    story = brand + [Paragraph("CyberShield AI | Combined DPDPA Audit", styles["AuditTitle"]),
+             Paragraph("Privacy controls and linked cyber safety findings", styles["AuditBody"]),
+             HRFlowable(width="100%", thickness=1, color=colors.HexColor("#d3dce7")), Spacer(1, 9)]
+    for line in report_text.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            story.append(Spacer(1, 5))
+        elif stripped.endswith(":") and not stripped.startswith("-"):
+            story.append(Paragraph(escape(stripped), styles["AuditHeading"]))
+        else:
+            story.append(Paragraph(escape(line).replace("  ", "&nbsp;&nbsp;"), styles["AuditBody"]))
+    story.extend([Spacer(1, 10), Paragraph("[Sources]", styles["AuditHeading"]),
+                  Paragraph("Visual in this file was generated with Microsoft Copilot.", styles["AuditBody"])])
+    def footer(canvas, document):
+        canvas.setFont("Helvetica", 8)
+        canvas.setFillColor(colors.grey)
+        canvas.drawString(19*mm, 12*mm, "Preliminary self-assessment | Not legal certification")
+        canvas.drawRightString(A4[0]-19*mm, 12*mm, f"Page {document.page}")
+    doc.build(story, onFirstPage=footer, onLaterPages=footer)
+    return output.getvalue()
+
+
 with tabs[7]:
     st.header("DPDPA Compliance & Privacy Audit")
     st.info("Preliminary readiness checklist for India's DPDP Act, 2023 and DPDP Rules, 2025. Obligations have phased commencement dates. This tool is not a legal opinion or compliance certification.")
@@ -379,6 +479,33 @@ with tabs[7]:
     b.metric("Indicative readiness", f"{readiness:.1f}%" if assessed else "N/A")
     c.metric("Gaps / partial", sum(status in ("Partial", "Not implemented") for status in statuses.values()))
     st.caption("Equal-weight demonstration score over assessed controls only. Not a statutory compliance score.")
+    st.subheader("Linked cyber safety findings")
+    linked_findings = privacy_security_findings()
+    safety_reviewed = sum(v != "Not assessed" for v in security_assessment_snapshot())
+    severity_filter = st.multiselect("Filter linked findings by review priority",
+                                      options=["High", "Medium"],
+                                      default=["High", "Medium"],
+                                      key="dpdpa_severity_filter")
+    filtered_findings = [item for item in linked_findings if item["Priority"] in severity_filter]
+    if linked_findings:
+        st.warning(f"{len(linked_findings)} total security control gaps or partial controls need evidence-based review.")
+        st.caption(f"Showing {len(filtered_findings)} of {len(linked_findings)} findings. Downloads include ALL findings, regardless of display filter.")
+        if filtered_findings:
+            st.dataframe(pd.DataFrame(filtered_findings), hide_index=True, width="stretch")
+        else:
+            st.info("No linked findings match the selected priority filter.")
+        csv_columns = ["Control", "Status", "Priority", "DPDPA audit area", "Recommended action"]
+        filtered_csv = pd.DataFrame(filtered_findings, columns=csv_columns).to_csv(index=False).encode("utf-8-sig")
+        st.download_button("⬇ Export filtered findings (CSV)", data=filtered_csv,
+                           file_name="CyberShield_Filtered_Privacy_Findings.csv",
+                           mime="text/csv", key="dpdpa_filtered_csv")
+    elif safety_reviewed == 0:
+        st.info("Cyber Safety controls have not been assessed. Open the Cyber Safety tab and record their status to link findings to this audit.")
+    elif safety_reviewed < len(SAFETY_CONTROLS):
+        st.info("No gaps among assessed security controls, but some remain not assessed.")
+    else:
+        st.success("No missing or partial controls reported in the Cyber Safety self-assessment. Verify evidence before drawing conclusions.")
+    st.caption("Linked findings are advisory and do not automatically change the DPDPA readiness score or establish a legal violation.")
     st.subheader("2. Personal data screening")
     st.warning("Use synthetic or anonymized data only. The scanner examines local uploaded/pasted text and does not send it to Gemini.")
     privacy_text = input_area("privacy", "sample consumer data", PRIVACY_SAMPLE, ("txt", "csv"))
@@ -401,12 +528,98 @@ with tabs[7]:
             lines.extend([f"- {label}: {statuses[code]}", f"  Suggested evidence: {evidence}"])
             if statuses[code] in ("Partial", "Not implemented"):
                 lines.append("  Recommended action: Document the gap, assign an owner, and verify remediation with evidence.")
+        lines.extend(["", "LINKED CYBER SAFETY FINDINGS:",
+                      f"Cyber Safety controls assessed: {safety_reviewed}/{len(SAFETY_CONTROLS)}"])
+        if linked_findings:
+            for item in linked_findings:
+                lines.extend([
+                    f"- {item['Control']}",
+                    f"  Self-assessed status: {item['Status']}",
+                    f"  Review priority: {item['Priority']}",
+                    f"  Related privacy audit area: {item['DPDPA audit area']}",
+                    f"  Recommended action: {item['Recommended action']}",
+                    "  Verification: Request implementation evidence and assign a remediation owner.",
+                ])
+        else:
+            lines.append("No missing/partial controls reported. Unassessed controls remain unknown; verify evidence.")
+        unassessed = [label for code, label, _ in SAFETY_CONTROLS
+                      if st.session_state.get("safety_" + code, "Not assessed") == "Not assessed"]
+        if unassessed:
+            lines.extend(["", "CYBER SAFETY CONTROLS NOT YET ASSESSED:"] + ["- " + label for label in unassessed])
         lines.extend(["", "AUDITOR OBSERVATIONS:", notes or "None provided", "", "PRIORITY NEXT STEPS:", "1. Validate processing inventory and applicable legal basis.", "2. Review notice, security controls, vendor agreements and retention.", "3. Confirm rights and breach response workflows with responsible teams.", "4. Map each control to its applicable commencement date and legal requirement.", "", "DISCLAIMER: Preliminary self-assessment only. No legal certification or actual system verification. The DPDP Act and Rules have phased commencement. Confirm current obligations using official Gazette notifications and qualified legal advice.", "Official references: https://www.meity.gov.in/ ; https://www.indiacode.nic.in/"])
         report = "\n".join(lines)
         st.session_state["dpdpa_report"] = report
+        st.session_state["dpdpa_report_safety_snapshot"] = security_assessment_snapshot()
+        st.session_state["dpdpa_report_audit_snapshot"] = (organization, tuple(statuses.items()), notes)
     if st.session_state.get("dpdpa_report"):
-        st.text_area("Audit report preview", st.session_state["dpdpa_report"], height=330)
-        st.download_button("⬇ Download DPDPA Audit Report (.txt)", st.session_state["dpdpa_report"], file_name="CyberShield_DPDPA_Audit_Report.txt", mime="text/plain")
+        stale = (st.session_state.get("dpdpa_report_safety_snapshot") != security_assessment_snapshot()
+                 or st.session_state.get("dpdpa_report_audit_snapshot") != (organization, tuple(statuses.items()), notes))
+        if stale:
+            st.warning("The DPDPA or Cyber Safety assessment changed. Click Generate DPDPA Audit Report again to refresh linked findings before downloading.")
+        else:
+            st.text_area("Audit report preview", st.session_state["dpdpa_report"], height=330)
+            st.download_button("⬇ Download DPDPA Audit Report (.txt)", st.session_state["dpdpa_report"], file_name="CyberShield_DPDPA_Audit_Report.txt", mime="text/plain")
+            st.download_button("⬇ Download Combined Audit Report (PDF)",
+                               data=build_audit_pdf(st.session_state["dpdpa_report"]),
+                               file_name="CyberShield_DPDPA_Combined_Audit.pdf",
+                               mime="application/pdf")
+
+# ======================================================
+# CYBER SAFETY AND HARDENING MODULE
+# ======================================================
+
+with tabs[8]:
+    st.header("🛡️ Cyber Safety & Anti-Hacking Measures")
+    st.write("A defensive checklist and response guide for phishing, account compromise, RDSS smart metering and privacy protection.")
+    st.warning("This is an advisory self-assessment. It does not scan or secure live systems, block IPs, or prove that an organization is protected.")
+    st.subheader("1. Security control assessment")
+    safety_status = {}
+    for code, label, action in SAFETY_CONTROLS:
+        safety_status[code] = st.selectbox(label, ["Not assessed", "Implemented", "Partial", "Missing"], key="safety_" + code)
+        st.caption("Recommended measure: " + action)
+    evaluated = sum(v != "Not assessed" for v in safety_status.values())
+    earned = sum(1 if v == "Implemented" else 0.5 if v == "Partial" else 0 for v in safety_status.values())
+    score = earned / evaluated * 100 if evaluated else 0
+    gaps = sum(v in ("Partial", "Missing") for v in safety_status.values())
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Controls assessed", f"{evaluated}/{len(SAFETY_CONTROLS)}")
+    c2.metric("Illustrative readiness", f"{score:.0f}%" if evaluated else "N/A")
+    c3.metric("Gaps to address", gaps)
+    st.caption("Equal-weight score based only on assessed answers, not a penetration test or security certification.")
+
+    st.subheader("2. What to do if you suspect an attack")
+    scenario = st.selectbox("Select an incident", [
+        "Phishing / stolen credentials", "Brute-force login attempts", "Smart meter tamper or unauthorized commands",
+        "Ransomware / malware", "Consumer personal-data exposure"
+    ])
+    playbooks = {
+        "Phishing / stolen credentials": ["Do not open links or attachments.", "Report the message through your security process.", "If credentials were entered, reset them using the official service and revoke sessions.", "Enable MFA and check sign-in logs."],
+        "Brute-force login attempts": ["Review login timestamps, accounts and source IPs.", "Enable MFA, rate limits and lockout policies with safeguards against denial of service.", "Temporarily restrict confirmed malicious access through approved change control.", "Preserve authentication logs and investigate successful sign-ins."],
+        "Smart meter tamper or unauthorized commands": ["Verify event authenticity and time synchronization.", "Review HES/MDMS command audit trails and authorized operators.", "Escalate to the utility OT security team and field operations.", "Avoid remote disconnection or firmware changes without approved safety procedures."],
+        "Ransomware / malware": ["Notify incident response immediately.", "Isolate affected IT endpoints under approved procedures; coordinate any OT isolation with operations.", "Preserve evidence and review lateral movement.", "Recover only from verified clean backups after containment."],
+        "Consumer personal-data exposure": ["Restrict access and preserve audit logs.", "Identify affected data, systems and individuals.", "Escalate to privacy and incident response owners.", "Assess applicable notification duties and timelines under currently effective law."]
+    }
+    for i, step in enumerate(playbooks[scenario], 1):
+        st.write(f"{i}. {step}")
+
+    st.subheader("3. Download cyber safety action plan")
+    owner = st.text_input("Responsible team / owner", value="DISCOM Security & Operations", key="safety_owner")
+    notes = st.text_area("Assessment notes (no passwords or consumer personal data)", key="safety_notes")
+    if st.button("Generate Cyber Safety Plan", key="safety_generate"):
+        lines = ["CYBERSHIELD AI - CYBER SAFETY ACTION PLAN",
+                 "Generated: " + datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                 "Owner: " + owner, f"Controls assessed: {evaluated}/{len(SAFETY_CONTROLS)}",
+                 "Illustrative readiness: " + (f"{score:.0f}%" if evaluated else "Not assessed"), "", "CONTROL STATUS AND ACTIONS:"]
+        for code, label, action in SAFETY_CONTROLS:
+            lines.extend([f"- {label}: {safety_status[code]}", "  Action: " + action])
+        lines.extend(["", "SELECTED INCIDENT RESPONSE: " + scenario] +
+                     [f"{i}. {step}" for i, step in enumerate(playbooks[scenario], 1)] +
+                     ["", "NOTES:", notes or "None", "", "DISCLAIMER: Self-assessment only. Validate with authorized IT/OT, legal and security personnel."])
+        st.session_state["safety_report"] = "\n".join(lines)
+    if st.session_state.get("safety_report"):
+        st.text_area("Cyber safety plan preview", st.session_state["safety_report"], height=270, key="safety_preview")
+        st.download_button("⬇ Download Cyber Safety Plan", st.session_state["safety_report"],
+                           file_name="CyberShield_Cyber_Safety_Plan.txt", mime="text/plain")
 
 st.divider()
 st.caption("CyberShield AI | Romendra Nath Dutta | Be10x Capstone | Synthetic demonstration data only")
