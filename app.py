@@ -369,6 +369,8 @@ AUDIT_CONTROLS = [
     ("rights", "Data principal rights and grievance handling", "Review access, correction, erasure and grievance workflows."),
     ("retention", "Retention and erasure schedules", "Review retention, deletion and backup handling policies."),
     ("processors", "Processor and vendor governance", "Review HES/MDMS, cloud and third-party contracts."),
+    ("notice_links", "Withdrawal, grievance and contact channels", "Review accessible contact details and processes, considering applicable commencement dates."),
+    ("breach_notice", "Breach notification readiness", "Document notification decisions, responsible teams, and applicability under phased DPDP Rules."),
 ]
 
 SAFETY_CONTROLS = [
@@ -382,6 +384,9 @@ SAFETY_CONTROLS = [
     ("vendor", "Review third-party and cloud security", "Require security obligations, incident contacts and access termination."),
     ("incident", "Document incident response and escalation", "Define SOC/DISCOM roles, isolation approvals, evidence handling and notifications."),
     ("privacy", "Minimize and restrict identifiable consumer data", "Review data retention, purpose, consent/other legal basis and audit trails."),
+    ("asset_inventory", "Maintain OT/AMI cyber asset inventory", "Inventory HES, MDMS, gateways, meters, remote-access links and critical configurations (CEA 2021 guidance)."),
+    ("cyber_audit", "Conduct periodic power-sector cybersecurity assessments", "Schedule authorized cyber audits and track remediation with evidence (CEA 2021 guidance)."),
+    ("cert_reporting", "CERT-In reporting and log retention readiness", "Review applicable CERT-In incident reporting, time synchronization and log retention directions (2022)."),
 ]
 
 
@@ -398,6 +403,9 @@ PRIVACY_SECURITY_MAP = {
     "vendor": ("processors", "High"),
     "incident": ("breach", "High"),
     "privacy": ("minimization", "Medium"),
+    "asset_inventory": ("safeguards", "Medium"),
+    "cyber_audit": ("safeguards", "Medium"),
+    "cert_reporting": ("breach", "High"),
 }
 
 
@@ -462,15 +470,69 @@ def build_audit_pdf(report_text):
     return output.getvalue()
 
 
+# Assessment imports are local to the session. Use synthetic or anonymized evidence only.
+ASSESSMENT_SAMPLE_PRIVACY = """Control,Status,Notes
+notice,Implemented,Notice reviewed in demo
+basis,Partial,Lawful basis register requires review
+safeguards,Not implemented,MFA evidence missing
+breach,Partial,Incident escalation draft
+"""
+ASSESSMENT_SAMPLE_SAFETY = """Control,Status,Notes
+mfa,Missing,Privileged MFA not evidenced
+network,Partial,IT OT segmentation under review
+logging,Implemented,Centralized log review tested
+backup,Missing,Restore drill not evidenced
+"""
+
+
+def assessment_import(prefix, sample, controls, allowed):
+    """Upload, paste, or sample CSV; apply only after explicit validation."""
+    st.markdown("#### Upload, paste or load a sample assessment")
+    st.caption("CSV columns: Control,Status,Notes. Only recognized control IDs and statuses are accepted. Uploads take precedence over pasted text.")
+    text = input_area(prefix, "assessment CSV", sample, ("csv", "txt"))
+    if st.button("Apply assessment to checklist", key=prefix + "_apply"):
+        try:
+            rows = list(csv.DictReader(io.StringIO(text)))
+            if not rows or not {"Control", "Status"}.issubset(set(rows[0])):
+                raise ValueError("Provide a CSV header with Control,Status,Notes and at least one row.")
+            if len(rows) > 100:
+                raise ValueError("Maximum 100 assessment rows per upload.")
+            changes = {}
+            notes = {}
+            for index, row in enumerate(rows, 2):
+                code = (row.get("Control") or "").strip().lower()
+                status = (row.get("Status") or "").strip()
+                if code not in controls:
+                    raise ValueError(f"Row {index}: unknown control '{code}'. Valid IDs: {', '.join(controls)}")
+                if status not in allowed:
+                    raise ValueError(f"Row {index}: invalid status '{status}'. Allowed: {', '.join(allowed)}")
+                if code in changes:
+                    raise ValueError(f"Row {index}: duplicate control '{code}'.")
+                changes[code] = status
+                notes[code] = (row.get("Notes") or "").strip()[:500]
+            for code, status in changes.items():
+                st.session_state[("dpdpa_" if prefix == "dpdpa_assessment" else "safety_") + code] = status
+            st.session_state[prefix + "_evidence"] = notes
+            st.success(f"Applied {len(changes)} assessment rows. Review the checklist below.")
+        except (ValueError, csv.Error) as exc:
+            st.error(str(exc))
+    return st.session_state.get(prefix + "_evidence", {})
+
 with tabs[7]:
     st.header("DPDPA Compliance & Privacy Audit")
     st.info("Preliminary readiness checklist for India's DPDP Act, 2023 and DPDP Rules, 2025. Obligations have phased commencement dates. This tool is not a legal opinion or compliance certification.")
     organization = st.text_input("Organization / DISCOM (optional)", value="Demo DISCOM")
+    st.markdown("**Reference:** DPDP Act 2023 and DPDP Rules 2025. Commencement is phased; control readiness is not a legal conclusion.")
+    privacy_evidence = assessment_import("dpdpa_assessment", ASSESSMENT_SAMPLE_PRIVACY,
+        {code for code, _, _ in AUDIT_CONTROLS},
+        ["Not assessed", "Implemented", "Partial", "Not implemented"])
     st.subheader("1. Audit controls")
     statuses = {}
     for code, label, evidence in AUDIT_CONTROLS:
         statuses[code] = st.selectbox(label, ["Not assessed", "Implemented", "Partial", "Not implemented"], key="dpdpa_" + code)
         st.caption("Evidence to request: " + evidence)
+        if privacy_evidence.get(code):
+            st.caption("Imported evidence note: " + privacy_evidence[code])
     assessed = sum(status != "Not assessed" for status in statuses.values())
     achieved = sum(1 if status == "Implemented" else 0.5 if status == "Partial" else 0 for status in statuses.values())
     readiness = round(achieved / assessed * 100, 1) if assessed else 0
@@ -528,6 +590,8 @@ with tabs[7]:
             lines.extend([f"- {label}: {statuses[code]}", f"  Suggested evidence: {evidence}"])
             if statuses[code] in ("Partial", "Not implemented"):
                 lines.append("  Recommended action: Document the gap, assign an owner, and verify remediation with evidence.")
+        lines.extend(["", "IMPORTED DPDPA EVIDENCE NOTES:"])
+        lines.extend([f"- {code}: {note}" for code, note in privacy_evidence.items()] or ["No imported notes"])
         lines.extend(["", "LINKED CYBER SAFETY FINDINGS:",
                       f"Cyber Safety controls assessed: {safety_reviewed}/{len(SAFETY_CONTROLS)}"])
         if linked_findings:
@@ -546,14 +610,14 @@ with tabs[7]:
                       if st.session_state.get("safety_" + code, "Not assessed") == "Not assessed"]
         if unassessed:
             lines.extend(["", "CYBER SAFETY CONTROLS NOT YET ASSESSED:"] + ["- " + label for label in unassessed])
-        lines.extend(["", "AUDITOR OBSERVATIONS:", notes or "None provided", "", "PRIORITY NEXT STEPS:", "1. Validate processing inventory and applicable legal basis.", "2. Review notice, security controls, vendor agreements and retention.", "3. Confirm rights and breach response workflows with responsible teams.", "4. Map each control to its applicable commencement date and legal requirement.", "", "DISCLAIMER: Preliminary self-assessment only. No legal certification or actual system verification. The DPDP Act and Rules have phased commencement. Confirm current obligations using official Gazette notifications and qualified legal advice.", "Official references: https://www.meity.gov.in/ ; https://www.indiacode.nic.in/"])
+        lines.extend(["", "AUDITOR OBSERVATIONS:", notes or "None provided", "", "PRIORITY NEXT STEPS:", "1. Validate processing inventory and applicable legal basis.", "2. Review notice, security controls, vendor agreements and retention.", "3. Confirm rights and breach response workflows with responsible teams.", "4. Map each control to its applicable commencement date and legal requirement.", "", "DISCLAIMER: Preliminary self-assessment only. No legal certification or actual system verification. The DPDP Act and Rules have phased commencement. Confirm current obligations using official Gazette notifications and qualified legal advice.", "Official references: DPDP Rules 2025 https://www.meity.gov.in/ ; CEA Guidelines 2021 https://cea.nic.in/ ; CERT-In Directions 2022 https://www.cert-in.org.in/"])
         report = "\n".join(lines)
         st.session_state["dpdpa_report"] = report
         st.session_state["dpdpa_report_safety_snapshot"] = security_assessment_snapshot()
-        st.session_state["dpdpa_report_audit_snapshot"] = (organization, tuple(statuses.items()), notes)
+        st.session_state["dpdpa_report_audit_snapshot"] = (organization, tuple(statuses.items()), notes, tuple(sorted(privacy_evidence.items())), tuple(sorted(st.session_state.get("safety_assessment_evidence", {}).items())))
     if st.session_state.get("dpdpa_report"):
         stale = (st.session_state.get("dpdpa_report_safety_snapshot") != security_assessment_snapshot()
-                 or st.session_state.get("dpdpa_report_audit_snapshot") != (organization, tuple(statuses.items()), notes))
+                 or st.session_state.get("dpdpa_report_audit_snapshot") != (organization, tuple(statuses.items()), notes, tuple(sorted(privacy_evidence.items())), tuple(sorted(st.session_state.get("safety_assessment_evidence", {}).items()))))
         if stale:
             st.warning("The DPDPA or Cyber Safety assessment changed. Click Generate DPDPA Audit Report again to refresh linked findings before downloading.")
         else:
@@ -572,11 +636,17 @@ with tabs[8]:
     st.header("🛡️ Cyber Safety & Anti-Hacking Measures")
     st.write("A defensive checklist and response guide for phishing, account compromise, RDSS smart metering and privacy protection.")
     st.warning("This is an advisory self-assessment. It does not scan or secure live systems, block IPs, or prove that an organization is protected.")
+    st.markdown("**Power sector references:** CEA Cyber Security in Power Sector Guidelines 2021; CERT-In Directions 2022. CEA 2025 cyber regulations are draft and are not treated as effective requirements.")
+    safety_evidence = assessment_import("safety_assessment", ASSESSMENT_SAMPLE_SAFETY,
+        {code for code, _, _ in SAFETY_CONTROLS},
+        ["Not assessed", "Implemented", "Partial", "Missing"])
     st.subheader("1. Security control assessment")
     safety_status = {}
     for code, label, action in SAFETY_CONTROLS:
         safety_status[code] = st.selectbox(label, ["Not assessed", "Implemented", "Partial", "Missing"], key="safety_" + code)
         st.caption("Recommended measure: " + action)
+        if safety_evidence.get(code):
+            st.caption("Imported evidence note: " + safety_evidence[code])
     evaluated = sum(v != "Not assessed" for v in safety_status.values())
     earned = sum(1 if v == "Implemented" else 0.5 if v == "Partial" else 0 for v in safety_status.values())
     score = earned / evaluated * 100 if evaluated else 0
@@ -612,6 +682,8 @@ with tabs[8]:
                  "Illustrative readiness: " + (f"{score:.0f}%" if evaluated else "Not assessed"), "", "CONTROL STATUS AND ACTIONS:"]
         for code, label, action in SAFETY_CONTROLS:
             lines.extend([f"- {label}: {safety_status[code]}", "  Action: " + action])
+        lines.extend(["", "IMPORTED SECURITY EVIDENCE NOTES:"])
+        lines.extend([f"- {code}: {note}" for code, note in safety_evidence.items()] or ["No imported notes"])
         lines.extend(["", "SELECTED INCIDENT RESPONSE: " + scenario] +
                      [f"{i}. {step}" for i, step in enumerate(playbooks[scenario], 1)] +
                      ["", "NOTES:", notes or "None", "", "DISCLAIMER: Self-assessment only. Validate with authorized IT/OT, legal and security personnel."])
@@ -622,4 +694,5 @@ with tabs[8]:
                            file_name="CyberShield_Cyber_Safety_Plan.txt", mime="text/plain")
 
 st.divider()
-st.caption("CyberShield AI | Romendra Nath Dutta | Be10x Capstone | Synthetic demonstration data only")
+st.caption("CyberShield AI | Romendra Nath Dutta | Synthetic demonstration data only")
+
